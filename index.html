@@ -697,6 +697,7 @@
       username: "",
       password: "",
       accessToken: sessionStorage.getItem("nacosDashboard.accessToken") || "",
+      nacosV3: null,
       connected: false,
       connectionRevision: 0,
       loading: false,
@@ -776,13 +777,20 @@
           url.searchParams.set(key, value);
         }
       });
-      if (state.accessToken) {
+      if (state.accessToken && !path.startsWith("/v3/")) {
         url.searchParams.set("accessToken", state.accessToken);
       }
       return url;
     }
 
     async function requestJson(path, params = {}, { nacosScope, retried = false, ...options } = {}) {
+      const v3 = path.startsWith("/v3/");
+      const isLogin = path.includes("/auth/");
+      if (v3 && !isLogin && state.accessToken) {
+        const headers = new Headers(options.headers);
+        headers.set("accessToken", state.accessToken);
+        options.headers = headers;
+      }
       const response = await fetch(buildUrl(path, params), options);
       if (nacosScope) {
         const upstream = response.headers.get("X-Nacos-Upstream");
@@ -796,15 +804,15 @@
       try {
         data = text ? JSON.parse(text) : {};
       } catch (error) {
-        if (response.ok) {
+        if (!v3 && response.ok) {
           return text;
         }
         throw new Error(`接口请求失败：${path}，HTTP ${response.status}，响应摘要：${text.slice(0, 160)}`);
       }
-      if (!response.ok || data.code >= 400) {
+      const failed = v3 && !isLogin ? Number(data.code) !== 0 : data.code >= 400;
+      if (!response.ok || failed) {
         const message = data.message || data.error || `接口请求失败：${path}，HTTP ${response.status}`;
-        // Nacos token 过期(Nacos 默认 5 小时 TTL):清掉本地缓存 → 强制重登 → 重发一次
-        if (!retried && /token expired/i.test(message) && state.username && state.password) {
+        if (!retried && !isLogin && /token expired/i.test(message) && state.username && state.password) {
           await loginIfNeeded(true);
           return requestJson(path, params, { ...options, nacosScope, retried: true });
         }
@@ -1146,7 +1154,20 @@
       renderDiagnostics();
     }
 
+    async function usesNacosV3() {
+      const response = await fetch(`${NACOS_PROXY_BASE_URL}/v3/admin/core/state`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000)
+      });
+      if (response.status === 404 || response.status === 410) return false;
+      if (!response.ok) throw new Error(`无法读取 Nacos 版本，HTTP ${response.status}`);
+      const payload = await response.json();
+      if (payload.code !== 0 || !payload.data?.version) throw new Error("无法识别 Nacos 接口版本");
+      return true;
+    }
+
     async function loginIfNeeded(force = false) {
+      if (state.nacosV3 === null) state.nacosV3 = await usesNacosV3();
       if (state.accessToken && !force) return;
       if (force) {
         state.accessToken = "";
@@ -1160,7 +1181,8 @@
       if (!state.username || !state.password) return;
       const connectionRevision = state.connectionRevision;
       const body = new URLSearchParams({ username: state.username, password: state.password });
-      const data = await requestJson("/v1/auth/users/login", {}, { method: "POST", body });
+      const path = state.nacosV3 ? "/v3/auth/user/login" : "/v1/auth/users/login";
+      const data = await requestJson(path, {}, { method: "POST", body });
       if (connectionRevision !== state.connectionRevision) return;
       state.accessToken = data.accessToken || data.data?.accessToken || "";
       if (state.accessToken) {
@@ -1170,16 +1192,15 @@
 
     async function loadServices(nacosScope) {
       const services = [];
+      const path = state.nacosV3 ? "/v3/admin/ns/service/list" : "/v1/ns/catalog/services";
+      const filters = state.nacosV3 ? {} : { hasIpCount: true, withInstances: false };
       let pageNo = 1;
       let count = 0;
       do {
-        const data = await requestJson("/v1/ns/catalog/services", {
-          hasIpCount: true,
-          withInstances: false,
+        const data = await requestJson(path, {
+          ...filters,
           pageNo,
           pageSize: 500,
-          serviceNameParam: "",
-          groupNameParam: "",
           namespaceId: nacosScope.namespace
         }, { nacosScope });
         const pageServices = getCatalogServices(data);
@@ -1192,17 +1213,20 @@
 
     async function loadInstancesForService(rawServiceName, nacosScope) {
       const { groupName, serviceName } = splitServiceName(rawServiceName);
+      const target = { serviceName, groupName, namespaceId: nacosScope.namespace };
+      if (state.nacosV3) {
+        const data = await requestJson("/v3/admin/ns/instance/list", target, { nacosScope });
+        return getCatalogInstances(data).map((host) => normalizeInstance(serviceName, host, groupName));
+      }
       const instances = [];
       let pageNo = 1;
       let count = 0;
       do {
         const data = await requestJson("/v1/ns/catalog/instances", {
-          serviceName,
+          ...target,
           clusterName: "DEFAULT",
-          groupName,
           pageSize: 500,
-          pageNo,
-          namespaceId: nacosScope.namespace
+          pageNo
         }, { nacosScope });
         const pageInstances = getCatalogInstances(data);
         count = getCatalogCount(data, pageInstances.length);
@@ -1247,7 +1271,8 @@
       try {
         await loginIfNeeded(forceLogin);
         try {
-          const data = await requestJson("/v1/console/namespaces");
+          const path = state.nacosV3 ? "/v3/admin/core/namespace/list" : "/v1/console/namespaces";
+          const data = await requestJson(path);
           const namespaces = Array.isArray(data.data) ? data.data : [];
           if (namespaces.length > 0) {
             state.namespaceOptions = namespaces.map((item) => ({
@@ -1277,6 +1302,7 @@
     function clearConnection() {
       state.connectionRevision += 1;
       state.connected = false;
+      state.nacosV3 = null;
       state.instances = [];
       state.instancesNamespace = null;
       state.instancesNacosUpstream = null;
@@ -1292,12 +1318,17 @@
         ip: instance.ip,
         port: instance.port,
         clusterName: instance.clusterName,
+        enabled
+      };
+      if (state.nacosV3) {
+        return requestJson("/v3/admin/ns/instance/partial", params, { method: "PUT" });
+      }
+      return requestJson("/v1/ns/instance", {
+        ...params,
         weight: instance.weight,
-        enabled,
         ephemeral: instance.ephemeral,
         metadata: JSON.stringify(instance.metadata || {})
-      };
-      return requestJson("/v1/ns/instance", params, { method: "PUT" });
+      }, { method: "PUT" });
     }
 
     async function runBatch(enabled, explicitKeys) {
@@ -1552,10 +1583,20 @@
       MODAL.submit.click();
     });
 
-    // 每次刷新都弹 modal,默认带出 localStorage 里上次的地址
-    function showNacosModal() {
-      const lastUrl = localStorage.getItem("nacosDashboard.nacosUrl") || "http://127.0.0.1:8848/nacos/";
-      MODAL.input.value = lastUrl;
+    async function showNacosModal() {
+      let url = localStorage.getItem("nacosDashboard.nacosUrl");
+      if (!url) {
+        try {
+          const response = await fetch("/__admin__/api/nacos-url", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3000)
+          });
+          if (response.ok) url = (await response.json()).url;
+        } catch {
+          // 地址管理接口暂不可用时仍可手动填写。
+        }
+      }
+      MODAL.input.value = url || "http://127.0.0.1:8848/nacos/";
       hideModalError();
       MODAL.submit.disabled = false;
       MODAL.defaultBtn.disabled = false;

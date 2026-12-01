@@ -5,6 +5,7 @@ services:
     ports:
       - "127.0.0.1:18080:18080"
     environment:
+      NACOS_STARTUP_URL: ${NACOS_STARTUP_URL:-}
       NACOS_FORWARD_FROM: ${NACOS_FORWARD_FROM:-}
       NACOS_FORWARD_TO: ${NACOS_FORWARD_TO:-}
     volumes:

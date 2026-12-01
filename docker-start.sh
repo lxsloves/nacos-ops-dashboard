@@ -12,6 +12,15 @@ LOG_FILE="$PROJECT_DIR/.nginx.log"
 RELOAD_PID_FILE="$PROJECT_DIR/.reload-server.pid"
 RELOAD_LOG_FILE="$PROJECT_DIR/.reload-server.log"
 
+if [[ -n "${NACOS_STARTUP_URL:-}" ]]; then
+  url_pattern='^https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/nacos/$'
+  if [[ ! "$NACOS_STARTUP_URL" =~ $url_pattern ]]; then
+    printf '%s\n' 'NACOS_STARTUP_URL 必须为 http(s)://host:port/nacos/ 格式' >&2
+    exit 1
+  fi
+  sed -E -i "s|(proxy_pass[[:space:]]+)https?://[^/]+/nacos/;|\1${NACOS_STARTUP_URL};|" "$TEMPLATE"
+fi
+
 # 0. 屏蔽 bin/ 里的 host 平台 nginx 软链接(指向 nginx-darwin-arm64 / nginx-windows-amd64.exe)
 # reload-server.sh 找 nginx 时优先用 bin/nginx-<os>-<arch> / bin/nginx,会拿到不兼容的 host 二进制;
 # 移走让它 fallback 到 command -v nginx = 容器自带的 /usr/sbin/nginx。

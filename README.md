@@ -67,6 +67,8 @@ stop.bat
 
 ## MQ 消费管理
 
+看板连接时自动区分 Nacos 2 和 3。Docker 建立独立看板时，可用 `NACOS_STARTUP_URL` 指定默认 Nacos 地址，格式为 `http(s)://host:port/nacos/`。地址须从容器可达。首次打开看板会带出该地址，账号仍由操作者输入。
+
 在 Dashboard 的实例列表查看 MQ 消费状态，可按服务、MQ 版本和消费状态筛选。MQ 数据按命名空间、分组、服务、集群及 IP 和端口匹配到 Nacos 实例行，覆盖 AI 异步轮询、画布重拍拼接、积分及返佣/存储扩容。暂停后等到该行显示「已暂停」，再进行实例下线或发布。
 
 看板按实例列表所用的 Nacos 上游地址和 Namespace 选择 MQ Gateway。每个要管理的环境在 `.mq-routes/` 放一个 Nginx 配置，路径为 `/mq-api/<Nacos 上游 host:port>/<Namespace>/`，转到该环境已开放 MQ 运维的 Gateway。Nacos 经宿主机转发时，以 Nacos 接口响应的 `X-Nacos-Upstream` 为准。当前环境未配路由时，诊断区会提示原因。
