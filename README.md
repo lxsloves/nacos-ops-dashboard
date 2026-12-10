@@ -59,11 +59,27 @@ stop.bat
 
 ## Nacos 地址配置
 
-- 第一次打开 dashboard,弹窗让你输入 Nacos URL(默认 `http://127.0.0.1:8848/nacos/`)
-- 输入格式:`http://host:port/nacos/` 或 `https://host:port/nacos/`
-- 提交后:改 `nginx-local.conf` → 重新渲染 → `nginx -s reload`,秒级生效
-- 之后刷新页面不再弹窗(因为配置已经不是默认值)
-- 想换地址:手动编辑 `nginx-local.conf` 第 22 行 `proxy_pass`,然后跑 `./start.sh`(会自动 reload)
+单上游部署打开看板时会弹出 Nacos 地址设置。可用 `http(s)://host:port/nacos/`，默认 `http://127.0.0.1:8848/nacos/`。这个模式会修改看板服务器的共享 Nginx 配置。
+
+多人或多环境共用看板时，在 `.mq-routes/` 配置允许访问的 Nacos 环境。看板会显示「环境」下拉框。浏览器记住默认选择，地址栏中的 `target` 固定当前标签页，登录状态按环境保存。
+
+```nginx
+location = /__admin__/api/nacos-profiles {
+    default_type application/json;
+    return 200 '{"profiles":[{"id":"qa","label":"测试","url":"http://nacos.example.test:8848/nacos/","namespace":"public"}]}';
+}
+location ^~ /nacos-targets/qa/ {
+    proxy_pass http://nacos.example.test:8848/nacos/;
+    proxy_set_header Host $proxy_host;
+    proxy_hide_header X-Nacos-Upstream;
+    add_header X-Nacos-Upstream $proxy_host always;
+}
+location = /__admin__/api/nacos-url {
+    return 405;
+}
+```
+
+为每个环境配置一条固定代理。只对本机开放的环境需要同时限制列表和代理入口。环境的 `namespace` 用于默认选择，MQ 仍按实际 Nacos 上游和命名空间匹配。
 
 ## MQ 消费管理
 

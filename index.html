@@ -686,9 +686,12 @@
     </div>
   </form>
 </dialog>
-  <script src="/dashboard/mq.js"></script>
+  <script src="/dashboard/mq.js?v=profiles"></script>
   <script>
-    const NACOS_PROXY_BASE_URL = "/nacos";
+    const LEGACY_NACOS_PROXY = "/nacos";
+    const NACOS_TARGET_KEY = "nacosDashboard.target";
+    let nacosProfiles = [];
+    let currentProfile = null;
 
     const state = {
       // 每次新进入都从默认值开始,不清空 localStorage 里的"上次选择"
@@ -696,7 +699,8 @@
       namespaceId: "",
       username: "",
       password: "",
-      accessToken: sessionStorage.getItem("nacosDashboard.accessToken") || "",
+      accessToken: "",
+      nacosProxy: "",
       nacosV3: null,
       connected: false,
       connectionRevision: 0,
@@ -765,13 +769,20 @@
       state.diagnostics = state.diagnostics.slice(0, 8);
     }
 
-    function normalizeBaseUrl(url) {
-      return url.trim().replace(/\/+$/, "");
+    function tokenKey() {
+      return currentProfile
+        ? `nacosDashboard.accessToken.${currentProfile.id}.${currentProfile.url}`
+        : "nacosDashboard.accessToken";
+    }
+
+    function saveAccessToken(token) {
+      state.accessToken = token;
+      if (token) sessionStorage.setItem(tokenKey(), token);
+      else sessionStorage.removeItem(tokenKey());
     }
 
     function buildUrl(path, params = {}) {
-      const baseUrl = normalizeBaseUrl(NACOS_PROXY_BASE_URL);
-      const url = new URL(`${baseUrl}${path}`, window.location.origin);
+      const url = new URL(`${state.nacosProxy}${path}`, window.location.origin);
       Object.entries(params).forEach(([key, value]) => {
         if (value !== undefined && value !== null && value !== "") {
           url.searchParams.set(key, value);
@@ -791,7 +802,7 @@
         headers.set("accessToken", state.accessToken);
         options.headers = headers;
       }
-      const response = await fetch(buildUrl(path, params), options);
+      const response = await fetch(buildUrl(path, params), { cache: "no-store", ...options });
       if (nacosScope) {
         const upstream = response.headers.get("X-Nacos-Upstream");
         if (nacosScope.upstream !== undefined && nacosScope.upstream !== upstream) {
@@ -953,6 +964,14 @@
 
     function renderToolbar() {
       selectors.toolbar.innerHTML = `
+        ${nacosProfiles.length ? `
+          <div class="field span-2">
+            <label for="nacosTarget">环境</label>
+            <select id="nacosTarget" ${state.loading || mq.isOperating() ? "disabled" : ""}>
+              ${currentProfile ? "" : '<option value="" disabled selected>请选择环境</option>'}
+              ${nacosProfiles.map((profile) => `<option value="${profile.id}" ${profile === currentProfile ? "selected" : ""}>${escapeHtml(profile.label)}</option>`).join("")}
+            </select>
+          </div>` : ""}
         <div class="field span-2">
           <label for="username">用户名</label>
           <input id="username" data-state="username" value="${escapeHtml(state.username)}" autocomplete="username">
@@ -961,7 +980,7 @@
           <label for="password">密码 / token</label>
           <input id="password" data-state="password" value="${escapeHtml(state.password)}" type="password" autocomplete="current-password">
         </div>
-        <button class="primary span-1" data-action="connect" ${state.loading ? "disabled" : ""}>连接</button>
+        <button class="primary span-1" data-action="connect" ${state.loading || !state.nacosProxy ? "disabled" : ""}>连接</button>
       `;
     }
 
@@ -999,7 +1018,7 @@
           <span class="usage-note" data-filter-summary>${getFilterSummaryText()}</span>
         </div>
         <div class="filter-actions">
-          <button class="primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${state.loading ? "刷新中…" : "刷新"}</button>
+          <button class="primary" data-action="refresh" ${state.loading || !state.nacosProxy ? "disabled" : ""}>${state.loading ? "刷新中…" : "刷新"}</button>
           <button data-action="reset-filters">重置</button>
         </div>
         <div class="filter-grid">
@@ -1155,7 +1174,7 @@
     }
 
     async function usesNacosV3() {
-      const response = await fetch(`${NACOS_PROXY_BASE_URL}/v3/admin/core/state`, {
+      const response = await fetch(`${state.nacosProxy}/v3/admin/core/state`, {
         cache: "no-store",
         signal: AbortSignal.timeout(5000)
       });
@@ -1169,13 +1188,9 @@
     async function loginIfNeeded(force = false) {
       if (state.nacosV3 === null) state.nacosV3 = await usesNacosV3();
       if (state.accessToken && !force) return;
-      if (force) {
-        state.accessToken = "";
-        sessionStorage.removeItem("nacosDashboard.accessToken");
-      }
+      if (force) saveAccessToken("");
       if (!state.username && state.password) {
-        state.accessToken = state.password;
-        sessionStorage.setItem("nacosDashboard.accessToken", state.accessToken);
+        saveAccessToken(state.password);
         return;
       }
       if (!state.username || !state.password) return;
@@ -1184,10 +1199,7 @@
       const path = state.nacosV3 ? "/v3/auth/user/login" : "/v1/auth/users/login";
       const data = await requestJson(path, {}, { method: "POST", body });
       if (connectionRevision !== state.connectionRevision) return;
-      state.accessToken = data.accessToken || data.data?.accessToken || "";
-      if (state.accessToken) {
-        sessionStorage.setItem("nacosDashboard.accessToken", state.accessToken);
-      }
+      saveAccessToken(data.accessToken || data.data?.accessToken || "");
     }
 
     async function loadServices(nacosScope) {
@@ -1394,6 +1406,17 @@
 
     document.addEventListener("change", async (event) => {
       const target = event.target;
+      if (target.id === "nacosTarget") {
+        if (state.loading || mq.isOperating() || !nacosProfiles.some((profile) => profile.id === target.value)) {
+          target.value = currentProfile?.id || "";
+          return;
+        }
+        localStorage.setItem(NACOS_TARGET_KEY, target.value);
+        const url = new URL(window.location.href);
+        url.searchParams.set("target", target.value);
+        window.location.assign(url.href);
+        return;
+      }
       if (target.matches("[data-select-instance]")) {
         target.checked ? state.selectedKeys.add(target.dataset.key) : state.selectedKeys.delete(target.dataset.key);
         render();
@@ -1528,13 +1551,14 @@
         }
         if (sessionStorage.getItem("nacosDashboard.tokenNacosUrl") !== url) {
           clearConnection();
-          state.accessToken = "";
-          sessionStorage.removeItem("nacosDashboard.accessToken");
+          saveAccessToken("");
           sessionStorage.setItem("nacosDashboard.tokenNacosUrl", url);
-          render();
         }
+        state.nacosProxy = LEGACY_NACOS_PROXY;
+        state.accessToken = sessionStorage.getItem(tokenKey()) || "";
         localStorage.setItem("nacosDashboard.nacosUrl", url);
         MODAL.overlay.hidden = true;
+        render();
         return true;
       } catch (error) {
         showModalError("网络错误:" + (error.message || error));
@@ -1545,7 +1569,7 @@
     }
 
     // 从用户输入里提取 Nacos API 基础地址(支持完整浏览器地址栏 URL)
-    // 例:"http://172.18.66.210:8848/nacos/#/serviceManagement?..." → "http://172.18.66.210:8848/nacos/"
+    // 完整控制台地址 http://nacos.example.test:8848/nacos/#/serviceManagement 会解析为 http://nacos.example.test:8848/nacos/。
     function extractNacosBaseUrl(input) {
       const text = (input || "").trim();
       if (!text) return null;
@@ -1606,7 +1630,52 @@
         MODAL.input.select();
       }, 50);
     }
-    showNacosModal();
+    async function initializeNacosTarget() {
+      try {
+        const response = await fetch("/__admin__/api/nacos-profiles", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3000)
+        });
+        if (response.status === 404) {
+          await showNacosModal();
+          return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const { profiles } = await response.json();
+        if (!Array.isArray(profiles)) throw new Error("环境配置格式不正确");
+        nacosProfiles = profiles.filter((profile) => typeof profile?.id === "string" && /^[a-z0-9-]+$/.test(profile.id) &&
+          typeof profile.label === "string" && typeof profile.url === "string" && extractNacosBaseUrl(profile.url));
+        if (!nacosProfiles.length) throw new Error("没有可用环境");
+
+        // 地址栏固定当前标签页，浏览器保存的选择只影响随后打开的页面。
+        const url = new URL(window.location.href);
+        const requested = url.searchParams.get("target");
+        const preferred = localStorage.getItem(NACOS_TARGET_KEY);
+        const previousUrl = localStorage.getItem("nacosDashboard.nacosUrl");
+        currentProfile = requested === null
+          ? nacosProfiles.find((profile) => profile.id === preferred) ||
+            nacosProfiles.find((profile) => profile.url === previousUrl) || nacosProfiles[0]
+          : nacosProfiles.find((profile) => profile.id === requested) || null;
+        if (!currentProfile) {
+          pushDiagnostic("此入口没有该环境，请重新选择");
+          render();
+          return;
+        }
+        if (requested === null) {
+          url.searchParams.set("target", currentProfile.id);
+          window.history.replaceState(null, "", url.href);
+        }
+        state.nacosProxy = `/nacos-targets/${currentProfile.id}`;
+        state.namespaceId = typeof currentProfile.namespace === "string" ? currentProfile.namespace : "";
+        state.accessToken = sessionStorage.getItem(tokenKey()) || "";
+        render();
+        if (state.accessToken) await connectAndLoad();
+      } catch (error) {
+        pushDiagnostic(`读取 Nacos 环境失败：${error.message}`);
+        render();
+      }
+    }
+    initializeNacosTarget();
   </script>
 </body>
 </html>

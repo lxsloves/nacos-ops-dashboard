@@ -207,6 +207,7 @@ const mq = (() => {
     const route = gatewayRoute(upstream, namespace || 'public');
     const connectionRevision = state.connectionRevision;
     operating = true;
+    renderToolbar();
     renderTable();
     resultList.replaceChildren();
     results.hidden = false;
@@ -231,6 +232,7 @@ const mq = (() => {
     }
     state.selectedKeys.clear();
     operating = false;
+    renderToolbar();
     await refresh();
   }
 
@@ -244,5 +246,5 @@ const mq = (() => {
       schedulePoll();
     }
   });
-  return { match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction };
+  return { match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction, isOperating: () => operating };
 })();
