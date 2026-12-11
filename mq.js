@@ -12,8 +12,6 @@ const mq = (() => {
   ]);
   const dialog = byId('confirm');
   const message = byId('mq-notice');
-  const results = byId('results');
-  const resultList = results.querySelector('ul');
   let snapshot;
   let stale = true;
   let loading = false;
@@ -26,16 +24,22 @@ const mq = (() => {
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET',
       body: body ? JSON.stringify(body) : undefined,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      credentials: 'omit',
+      headers: {
+        'X-Dashboard-Environment': activeEnvironmentId,
+        ...(body ? { 'Content-Type': 'application/json' } : {})
+      },
+      credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(15000)
     });
+    await checkSession(response);
     const payload = await response.json().catch(() => null);
     if (!response.ok || Number(payload?.code) !== 200) {
       const status = response.ok ? Number(payload?.code) : response.status;
-      throw new Error(payload?.msg || (status ? `请求失败（${status}）` : '响应格式不正确'));
+      const error = new Error(payload?.msg || (status ? `请求失败（${status}）` : '响应格式不正确'));
+      error.reason = payload?.reason;
+      throw error;
     }
     return payload.data;
   }
@@ -49,8 +53,6 @@ const mq = (() => {
     clearTimeout(poll);
     confirmation = undefined;
     if (dialog.open) dialog.close();
-    results.hidden = true;
-    resultList.replaceChildren();
     message.textContent = '';
   }
 
@@ -87,8 +89,8 @@ const mq = (() => {
       snapshot.upstream === state.instancesNacosUpstream && (snapshot.namespace || 'public') === namespace);
   }
 
-  function gatewayRoute(upstream, namespace) {
-    return `/mq-api/${encodeURIComponent(upstream)}/${encodeURIComponent(namespace)}`;
+  function gatewayRoute(namespace) {
+    return `/mq-api/${encodeURIComponent(namespace)}`;
   }
 
   function match(instance) {
@@ -107,7 +109,7 @@ const mq = (() => {
   }
 
   function isLocked() {
-    return state.loading || loading || stale || operating || dialog.open || !scopeMatches();
+    return !canWriteEnvironment() || switchingEnvironment || state.loading || loading || stale || operating || dialog.open || !scopeMatches();
   }
 
   function canAct(action, targets) {
@@ -134,10 +136,41 @@ const mq = (() => {
     return `MQ 命名空间：${snapshot.namespace || 'public'} · 分组：${snapshot.group}${snapshot.readOnly ? ' · 只读' : ''}`;
   }
 
+  function applyOperationStatus(entry, item, status) {
+    if (status?.error || status?.state === 'UNAVAILABLE') {
+      item.status = 'failure';
+      item.detail = String(status.error || '消费实例不可用').slice(0, 180);
+    } else if (status?.state === entry.desired) {
+      item.status = 'success';
+      item.detail = `已确认${stateLabels.get(status.state)[0]}`;
+    } else {
+      item.status = 'checking';
+      item.detail = stateLabels.get(status?.state)?.[0] || '请求已受理，等待状态确认';
+    }
+  }
+
+  function confirmMqOperations() {
+    const observed = new Map(snapshot.instances.map((row) => [row.instanceId, row.status]));
+    let changed = false;
+    for (const entry of awaitingOperations('mq', snapshot.namespace)) {
+      if (entry.group !== snapshot.group) continue;
+      for (const item of entry.items) {
+        if (item.status !== 'checking' || !observed.has(item.key)) continue;
+        const status = observed.get(item.key);
+        if (status?.state !== entry.desired && status?.state !== 'UNAVAILABLE' && !status?.error) continue;
+        applyOperationStatus(entry, item, status);
+        changed = true;
+      }
+    }
+    if (changed) updateOperationHistory();
+  }
+
   function schedulePoll() {
     clearTimeout(poll);
     if (stale || operating || dialog.open || !scopeMatches()) return;
-    if (snapshot?.instances.some((row) => ['STARTING', 'DRAINING'].includes(row.status?.state))) {
+    const recentPending = awaitingOperations('mq', snapshot.namespace)
+      .some((entry) => entry.group === snapshot.group && Date.now() - entry.time < 60000);
+    if (recentPending || snapshot.instances.some((row) => ['STARTING', 'DRAINING'].includes(row.status?.state))) {
       poll = setTimeout(() => refresh(true), 3000);
     }
   }
@@ -152,7 +185,7 @@ const mq = (() => {
     renderTable();
     try {
       if (!upstream) throw new Error('未取得当前实例使用的 Nacos 代理地址');
-      const data = await request(`${gatewayRoute(upstream, namespace)}/instances`);
+      const data = await request(`${gatewayRoute(namespace)}/instances`);
       if (connectionRevision !== state.connectionRevision) return;
       if ((data.namespace || 'public') !== namespace) {
         throw new Error(`Gateway 返回的命名空间为 ${data.namespace || 'public'}，当前选择为 ${namespace}`);
@@ -164,12 +197,14 @@ const mq = (() => {
         instances.set(key, instances.has(key) ? undefined : row);
       }
       stale = false;
+      confirmMqOperations();
       const errors = snapshot.errors ?? [];
       message.textContent = errors.map(({ service, message }) => `${service} · ${message}`).join('；');
     } catch (error) {
       if (connectionRevision !== state.connectionRevision) return;
       stale = true;
-      message.textContent = `MQ 读取失败：${error.message}`;
+      message.textContent = error.reason === 'MQ_ROUTE_MISSING'
+        ? error.message : `MQ 读取失败：${error.message}`;
     } finally {
       if (connectionRevision === state.connectionRevision) {
         loading = false;
@@ -203,36 +238,30 @@ const mq = (() => {
   }
 
   async function runAction(action, targets) {
-    const { namespace, group, upstream } = snapshot;
-    const route = gatewayRoute(upstream, namespace || 'public');
+    const { namespace, group } = snapshot;
+    const route = gatewayRoute(namespace || 'public');
     const connectionRevision = state.connectionRevision;
     operating = true;
-    renderToolbar();
-    renderTable();
-    resultList.replaceChildren();
-    results.hidden = false;
-    for (const row of targets) {
-      const item = document.createElement('li');
-      const target = displayTarget(row);
-      item.textContent = `${target} · 正在提交`;
-      resultList.append(item);
+    render();
+    const entry = beginOperation(actionLabel(action), 'mq', action === 'PAUSE' ? 'PAUSED' : 'RUNNING',
+      targets.map((row) => ({ key: row.instanceId, label: displayTarget(row) })), group);
+    for (const [index, row] of targets.entries()) {
+      const item = entry.items[index];
       try {
         const { service, instanceId, version } = row;
         const status = await request(`${route}/instances/action`,
           { namespace, group, service, instanceId, version: version ?? null, action });
         if (connectionRevision !== state.connectionRevision) return;
-        const [label] = stateLabels.get(status?.state) ?? ['已受理'];
-        item.textContent = `${target} · ${label}${status?.error ? ` · ${status.error}` : ''}`;
-        if (status?.error) item.className = 'error-text';
+        applyOperationStatus(entry, item, status);
       } catch (error) {
         if (connectionRevision !== state.connectionRevision) return;
-        item.className = 'error-text';
-        item.textContent = `${target} · 请求失败：${error.message}`;
+        item.status = 'failure';
+        item.detail = error.message.slice(0, 180);
       }
+      updateOperationHistory();
     }
-    state.selectedKeys.clear();
     operating = false;
-    renderToolbar();
+    render();
     await refresh();
   }
 
@@ -246,5 +275,9 @@ const mq = (() => {
       schedulePoll();
     }
   });
-  return { match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction, isOperating: () => operating };
+  function eligibleTargets(action, targets) {
+    return [...new Set(targets.filter((row) => allowedActions(row).includes(action)))];
+  }
+
+  return { isOperating: () => operating, eligibleTargets, match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction };
 })();

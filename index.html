@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nacos</title>
+  <title>Nacos 实例运维</title>
   <style>
     :root {
       color-scheme: light;
@@ -47,7 +47,7 @@
       padding: 14px;
       display: grid;
       gap: 10px;
-      grid-template-rows: minmax(0, 1fr);
+      align-content: start;
     }
 
     .header {
@@ -75,86 +75,75 @@
       font-size: 12px;
     }
 
-    .toolbar,
-    .filter-panel,
-    .table-panel,
-    .diagnostics {
+    .dashboard-workspace {
+      display: grid;
+      grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+    }
+
+    .dashboard-sidebar, .dashboard-main {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .dashboard-sidebar .summary-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      border: 0;
+      background: transparent;
+      overflow: visible;
+    }
+    .dashboard-sidebar .metric {
+      display: grid;
+      align-content: start;
+      gap: 6px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .dashboard-sidebar .filter-panel {
+      margin: 0;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    .dashboard-sidebar .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dashboard-sidebar .filter-title { margin: 0 0 9px; }
+    .dashboard-sidebar [data-action="reset-filters"] {
+      width: 100%;
+      margin-bottom: 10px;
+      color: var(--primary);
+      background: #eef2ff;
+      border-color: var(--primary);
+    }
+    .dashboard-sidebar .operation-counts, .dashboard-sidebar #mq-notice {
+      display: block;
+      margin: 4px 0 0;
+    }
+    .dashboard-sidebar #mq-notice:empty { display: none; }
+
+    @media (max-width: 980px) {
+      .dashboard-workspace { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .instances-panel {
+      min-width: 0;
       background: var(--panel);
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 12px;
       box-shadow: var(--shadow);
     }
 
-    .table-panel {
-      position: relative;
-      flex: 1;
-    }
+    .instances-panel { padding: 14px; }
+    .table-panel { position: relative; min-width: 0; }
 
-    .workspace-layout {
-      min-height: 0;
-      display: grid;
-      grid-template-columns: minmax(440px, 520px) minmax(0, 1fr);
-      gap: 10px;
-      align-items: stretch;
-    }
-
-    .side-panel {
-      min-width: 0;
-      min-height: 0;
-      display: grid;
-      grid-template-rows: auto auto auto minmax(220px, 1fr);
-      gap: 10px;
-    }
-
-    .list-panel {
-      min-width: 0;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-    }
-
-    .side-panel .toolbar {
-      grid-template-columns: 1fr;
-    }
-
-    .side-panel .filter-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .side-panel .span-1,
-    .side-panel .span-2,
-    .side-panel .span-3,
-    .side-panel .span-4,
-    .side-panel .span-5,
-    .side-panel .span-6 {
-      grid-column: span 1;
-    }
-
-    .side-panel .summary-grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-    }
-
-    .side-panel .diagnostics {
-      min-height: 220px;
-      overflow: auto;
-    }
-
-    .side-panel .metric {
-      min-height: 68px;
-      padding: 10px;
-    }
-
-    .side-panel .metric strong {
-      font-size: 24px;
-    }
-
-    .toolbar,
     .filter-grid {
       display: grid;
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+      gap: 8px 12px;
       align-items: end;
     }
 
@@ -227,17 +216,23 @@
 
     .summary-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(120px, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 1px;
+      background: var(--line);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
     }
 
     .metric {
+      display: flex;
+      align-items: center;
+      gap: 8px 16px;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      min-width: 0;
+      padding: 12px 14px;
       background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 12px;
-      min-height: 82px;
-      box-shadow: var(--shadow);
     }
 
     .metric span {
@@ -246,11 +241,9 @@
     }
 
     .metric strong {
-      display: block;
-      margin-top: 4px;
-      font-size: 28px;
+      font-size: 24px;
       line-height: 1;
-      letter-spacing: 0;
+      font-variant-numeric: tabular-nums;
     }
 
     .metric.good strong {
@@ -269,51 +262,22 @@
       color: var(--info);
     }
 
-    .filter-header,
     .table-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-
-    .table-header-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .filter-actions {
-      display: flex;
-      gap: 10px;
+      flex-wrap: wrap;
+      gap: 8px 12px;
       margin-bottom: 12px;
     }
 
-    .filter-actions button {
-      flex: 1;
-      height: 38px;
-      font-size: 14px;
-      border-color: var(--primary);
-      color: var(--primary);
-      background: #eef2ff;
+    .filter-panel {
+      padding: 10px;
+      margin-bottom: 10px;
+      background: var(--bg);
+      border-radius: 6px;
     }
 
-    .filter-actions button.primary {
-      background: var(--primary);
-      color: #fff;
-    }
-
-    .filter-actions button:focus-visible {
-      outline: 2px solid var(--primary);
-      outline-offset: 2px;
-    }
-
-    .btn-icon {
-      height: 28px;
-      padding: 0 12px;
-      font-size: 12px;
-    }
 
     .section-title {
       margin: 0;
@@ -339,14 +303,13 @@
 
     .table-wrap {
       overflow: auto;
-      max-height: calc(100vh - 154px);
       border: 1px solid var(--line);
       border-radius: 8px;
     }
 
     table {
       width: 100%;
-      min-width: 1080px;
+      table-layout: fixed;
       border-collapse: collapse;
     }
 
@@ -355,9 +318,18 @@
       padding: 8px;
       border-bottom: 1px solid var(--line-soft);
       text-align: left;
-      white-space: nowrap;
-      vertical-align: middle;
+      overflow-wrap: anywhere;
+      vertical-align: top;
     }
+
+    .instance-table th:nth-child(1) { width: 14%; }
+    .instance-table th:nth-child(2) { width: 9%; }
+    .instance-table th:nth-child(3) { width: 13%; }
+    .instance-table th:nth-child(4) { width: 7%; }
+    .instance-table th:nth-child(5), .instance-table th:nth-child(6) { width: 6%; }
+    .instance-table th:nth-child(7) { width: 5%; }
+    .instance-table th:nth-child(8) { width: 16%; }
+    .instance-table th:nth-child(9), .instance-table th:nth-child(10) { width: 12%; }
 
     thead th {
       position: sticky;
@@ -392,6 +364,8 @@
       font-weight: 650;
     }
 
+    .instance-table .status { min-width: 0; padding-inline: 6px; white-space: nowrap; }
+
     .status.good {
       color: var(--good);
       background: var(--good-bg);
@@ -408,8 +382,6 @@
     }
 
     .metadata {
-      max-width: 320px;
-      white-space: normal;
       color: var(--muted);
     }
 
@@ -420,8 +392,10 @@
     }
 
     .metadata-item {
-      display: inline-flex;
-      gap: 4px;
+      display: inline-block;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
       padding: 2px 6px;
       border: 1px solid var(--line-soft);
       border-radius: 4px;
@@ -452,13 +426,29 @@
       color: var(--muted);
     }
 
-    .diagnostics {
-      min-height: 46px;
+    .operation-log { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+    .operation-log-header { padding: 10px 12px 8px; overflow-wrap: anywhere; }
+    .operation-history { padding: 0 12px 10px; max-height: 320px; overflow: auto; }
+    .operation-entry { border-top: 1px solid var(--line-soft); padding: 7px 0; }
+    .operation-entry > summary { cursor: pointer; overflow-wrap: anywhere; }
+    .operation-counts { margin-left: 8px; }
+    .operation-targets { list-style: none; margin: 6px 0 0; padding: 0 0 0 14px; }
+    .operation-targets li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 3px 0; overflow-wrap: anywhere; }
+    .operation-success { color: var(--good); }
+    .operation-failure { color: var(--bad); }
+    .operation-pending { color: var(--warn); }
+
+    .diagnostics-content {
+      padding: 10px 0 0;
+      margin: 0 12px 12px;
+      border-top: 1px solid var(--line-soft);
+      max-height: 230px;
+      overflow: auto;
+      overscroll-behavior: contain;
     }
 
-    .diagnostics .section-title {
-      margin-bottom: 8px;
-    }
+    .diagnostics-content .section-title { margin-bottom: 6px; }
+    .diagnostics-content > button { margin-bottom: 8px; }
 
     .diagnostics-list {
       margin: 0;
@@ -533,20 +523,6 @@
       font-size: 16px;
     }
 
-    .modal-desc {
-      margin: 0 0 12px;
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1.6;
-    }
-
-    .modal-desc code {
-      background: var(--bg);
-      padding: 1px 6px;
-      border-radius: 4px;
-      font-size: 11px;
-    }
-
     #nacosUrlInput {
       width: 100%;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -572,108 +548,292 @@
       margin-top: 14px;
     }
 
-    .span-1 { grid-column: span 1; }
-    .span-2 { grid-column: span 2; }
-    .span-3 { grid-column: span 3; }
-    .span-4 { grid-column: span 4; }
-    .span-5 { grid-column: span 5; }
-    .span-6 { grid-column: span 6; }
-
-    @media (max-width: 980px) {
-      .dashboard-shell {
-        padding: 10px;
-      }
-
-      .header,
-      .batch-bar,
-      .filter-header,
-      .table-header {
-        align-items: stretch;
-        flex-direction: column;
-      }
-
-      .toolbar,
-      .filter-grid,
-      .workspace-layout {
-        grid-template-columns: 1fr;
-      }
-
-      .workspace-layout {
-        min-height: auto;
-      }
-
-      .side-panel {
-        grid-template-rows: none;
-      }
-
-      .span-1,
-      .span-2,
-      .span-3,
-      .span-4,
-      .span-5,
-      .span-6 {
-        grid-column: span 1;
-      }
-
-      .summary-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .table-wrap {
-        max-height: none;
-      }
+    @media (max-width: 760px) {
+      .dashboard-shell { padding: 10px; }
+      .header { align-items: stretch; flex-direction: column; }
+      .summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
     }
-    #mq-notice { margin: 0 0 6px; color: var(--muted); overflow-wrap: anywhere; }
+
+    #mq-notice { margin-left: 8px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
     #mq-notice:empty { display: none; }
     #confirm .actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
-    #results { margin-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
-    #results ul, #confirm ul { margin: 6px 0; padding-left: 22px; overflow-wrap: anywhere; }
-    #results .error-text { color: var(--bad); }
+    #confirm ul { margin: 6px 0; padding-left: 22px; overflow-wrap: anywhere; }
+    #role-manager, #mq-settings-dialog { width: min(640px, calc(100% - 24px)); max-height: 85vh; border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+    #role-manager::backdrop, #mq-settings-dialog::backdrop { background: #18243570; }
+    .role-form { display: grid; gap: 10px; margin-block: 14px; }
+    .role-form h3 { margin: 0; }
+    .role-grants label { display: grid; grid-template-columns: 1fr minmax(110px, 150px); gap: 12px; align-items: center; margin-bottom: 6px; }
+    .permission-label { color: var(--warn); font-weight: 650; }
+    textarea { font: inherit; min-height: 65px; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+    #environment-manager { width: min(560px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+    #environment-manager::backdrop { background: #18243570; }
+    .environment-list { list-style: none; padding: 0; margin: 12px 0; max-height: 45vh; overflow: auto; }
+    .environment-list li { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+    .environment-list span { min-width: 0; overflow-wrap: anywhere; }
+    .environment-list small { display: block; color: var(--muted); }
+    .manager-actions { display: flex; justify-content: flex-end; }
     #confirm { width: min(620px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 8px; }
     #confirm::backdrop { background: #18243570; }
     #confirm ul { max-height: 45vh; overflow: auto; }
     #confirm .actions { justify-content: flex-end; }
-    .mq-status { min-width: 100px; }
     .mq-status small { display: block; margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
     .batch-actions, .row-actions { flex-wrap: wrap; }
 
+    .header { padding: 8px 4px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+    .environment-bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .environment-bar select { width: auto; max-width: min(75vw, 300px); }
+    #environment-error { color: var(--bad); }
+    #environment-error:empty { display: none; }
+    .environment-fields { display: grid; gap: 12px; }
+    .environment-fields [hidden] { display: none; }
+    #environment-remember { width: auto; min-height: 0; }
+    .environment-credentials { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+    .scope-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+    .scope-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .scope-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
+    .namespace-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .namespace-filter select { width: auto; min-width: 140px; max-width: 100%; }
+    .batch-filters { display: grid; gap: 10px; }
+    .batch-filters fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; }
+    .batch-filters legend { padding: 0 4px; font-weight: 600; }
+    @media (max-width: 980px) { .environment-bar { justify-content: flex-start; } }
+    .batch-options { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+    .ip-options { max-height: 155px; overflow: auto; }
+    .service-group { padding: 6px 0; }
+    .service-group + .service-group { border-top: 1px solid var(--line); }
+    .service-group h3 { margin: 0 0 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .batch-options label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    .batch-options input, .selection-control input { width: auto; min-height: 0; flex-shrink: 0; }
+    .selection-control { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .selection-control span { min-width: 0; overflow-wrap: anywhere; }
+    .select-services { margin-bottom: 4px; }
+
+    @media (max-width: 760px) {
+      .instance-table, .instance-table tbody { display: block; }
+      .instance-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .instance-table tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 12px;
+        padding: 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .instance-table tbody tr:last-child { border-bottom: 0; }
+      .instance-table td { display: block; min-width: 0; padding: 0; border: 0; }
+      .instance-table td[data-label]::before {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--muted);
+        font-size: 12px;
+        content: attr(data-label);
+      }
+      .instance-table td:is(.instance-service, .metadata, .instance-actions, [colspan]) {
+        grid-column: 1 / -1;
+      }
+      .instance-service { font-weight: 650; }
+    }
   </style>
 </head>
 <body>
-  <div class="modal-overlay" id="urlModal" hidden>
-    <div class="modal-card">
-      <h2 class="modal-title">设置 Nacos 地址</h2>
-      <p class="modal-desc">
-        输入你的 Nacos 服务器地址,格式:<code>http://host:port/nacos/</code>(或 https://)。<br>
-        默认值 <code>http://127.0.0.1:8848/nacos/</code> 表示本机 Nacos。
-      </p>
-      <input type="text" id="nacosUrlInput" placeholder="http://127.0.0.1:8848/nacos/" autocomplete="off">
-      <div class="modal-error" id="urlModalError" hidden></div>
-      <div class="modal-actions">
-        <button class="plain" id="urlModalDefault" type="button">使用默认值</button>
-        <button class="primary" id="urlModalSubmit" type="button">应用</button>
+  <div class="modal-overlay" id="account-overlay">
+    <form class="modal-card" id="account-form" role="dialog" aria-modal="true" aria-labelledby="account-title">
+      <h2 class="modal-title" id="account-title">登录 Nacos 实例运维</h2>
+      <div class="environment-fields">
+        <div class="field" id="setup-token-field" hidden>
+          <label for="account-setup-token">初始化码</label>
+          <input id="account-setup-token" type="password" autocomplete="off">
+          <small class="usage-note">从服务器的 dashboard-data/setup-token 文件读取。</small>
+        </div>
+        <div class="field"><label for="account-username">看板账号</label><input id="account-username" autocomplete="username" required></div>
+        <div class="field"><label for="account-password">看板密码</label><input id="account-password" type="password" autocomplete="current-password" required></div>
       </div>
-    </div>
+      <div class="modal-error" id="account-error" role="alert" hidden></div>
+      <div class="modal-actions"><button class="primary" id="account-submit" type="submit" disabled>登录</button></div>
+    </form>
+  </div>
+  <div class="modal-overlay" id="urlModal" hidden>
+    <form class="modal-card" id="environment-form" role="dialog" aria-modal="true" aria-labelledby="environment-title">
+      <h2 class="modal-title" id="environment-title">添加 Nacos 环境</h2>
+      <div class="environment-fields">
+        <div class="field">
+          <label for="nacosEnvironmentName">环境名称</label>
+          <input id="nacosEnvironmentName" placeholder="例如测试环境" maxlength="60" required>
+        </div>
+        <div class="field">
+          <label for="nacosUrlInput">Nacos 地址</label>
+          <input id="nacosUrlInput" placeholder="http(s)://host:port/" autocomplete="off" aria-describedby="nacos-address-hint" required>
+          <small class="usage-note" id="nacos-address-hint">支持根地址和带 /nacos/ 的地址，请按实际部署填写。</small>
+        </div>
+        <div class="field">
+          <label for="environment-type">环境类型</label>
+          <select id="environment-type">
+            <option value="production">生产环境（普通用户只读）</option>
+            <option value="test">测试或开发环境</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="environment-default-namespace">默认 Namespace ID（可选）</label>
+          <input id="environment-default-namespace" maxlength="128" placeholder="例如 public" autocomplete="off">
+        </div>
+        <details>
+          <summary>MQ Gateway 路由</summary>
+          <div class="field">
+            <label for="environment-mq-routes">Namespace 与 Gateway 地址或同源路径的 JSON 对象</label>
+            <textarea id="environment-mq-routes" spellcheck="false" placeholder='{"dev":"/dev/"}'></textarea>
+          </div>
+        </details>
+        <div class="field">
+          <label for="environment-auth">认证方式</label>
+          <select id="environment-auth">
+            <option value="password">用户名和密码</option>
+            <option value="token">Access Token</option>
+            <option value="none">无需认证</option>
+          </select>
+        </div>
+        <div class="environment-credentials" id="environment-password-fields">
+          <div class="field">
+            <label for="environment-username">用户名</label>
+            <input id="environment-username" autocomplete="username">
+          </div>
+          <div class="field">
+            <label for="environment-password">密码</label>
+            <input id="environment-password" type="password" autocomplete="current-password">
+          </div>
+        </div>
+        <div class="field" id="environment-token-field" hidden>
+          <label for="environment-token">Access Token</label>
+          <input id="environment-token" type="password" autocomplete="off">
+        </div>
+        <div id="environment-remember-container">
+          <label><input id="environment-remember" type="checkbox"> 在此看板加密保存 Nacos 凭据</label>
+          <p class="usage-note">勾选后重启仍可连接。凭据只提交给看板服务端。</p>
+        </div>
+      </div>
+      <div class="modal-error" id="urlModalError" role="alert" hidden></div>
+      <div class="modal-actions">
+        <button class="plain" id="urlModalCancel" type="button">取消</button>
+        <button class="primary" id="urlModalSubmit" type="submit">保存并连接</button>
+      </div>
+    </form>
   </div>
 
-  <main id="app" class="dashboard-shell">
-    <div class="workspace-layout">
-      <aside class="side-panel" aria-label="连接、状态和筛选">
-        <section class="toolbar" aria-label="Nacos 连接信息"></section>
+  <main id="app" class="dashboard-shell" inert>
+    <header class="header">
+      <div class="title-group">
+        <h1>Nacos 实例运维</h1>
+        <span class="usage-note" id="environment-status" role="status"></span>
+        <span id="environment-error" role="status"></span>
+      </div>
+      <div class="environment-bar">
+        <label for="nacos-environment">当前环境</label>
+        <select id="nacos-environment"></select>
+        <button id="edit-environment" type="button">连接设置</button>
+        <button id="manage-environments" type="button">管理环境</button>
+        <button class="primary" id="add-environment" type="button">添加环境</button>
+        <button id="manage-roles" type="button">角色管理</button>
+        <span id="account-label"></span>
+        <button id="account-logout" type="button">退出</button>
+      </div>
+    </header>
+    <div class="dashboard-workspace">
+      <aside class="dashboard-sidebar" aria-label="实例统计、筛选和操作记录">
         <section class="summary-grid" aria-label="实例状态概览"></section>
-        <section class="filter-panel" aria-label="实例筛选"></section>
-        <section class="diagnostics" aria-labelledby="diagnostics-title">
-          <h2 class="section-title" id="diagnostics-title">诊断信息</h2>
-          <div id="results" role="status" hidden><strong>MQ 操作结果</strong><ul></ul></div>
-          <p id="mq-notice" role="status"></p>
-          <ul class="diagnostics-list"></ul>
+        <section class="filter-panel" aria-labelledby="filter-title">
+          <h2 class="section-title filter-title" id="filter-title">实例筛选</h2>
+          <button type="button" data-action="reset-filters">重置筛选</button>
+          <div id="instance-filters"></div>
+        </section>
+        <section class="operation-log" id="operation-log" aria-labelledby="operation-log-title">
+          <header class="operation-log-header">
+            <h2 class="section-title" id="operation-log-title">操作记录与诊断</h2>
+            <span class="usage-note operation-counts" id="operation-summary" role="status"></span>
+            <span class="usage-note" id="mq-notice" role="status"></span>
+          </header>
+          <div class="operation-history" id="operation-history"></div>
+          <section class="diagnostics-content" aria-labelledby="diagnostics-title">
+            <h3 class="section-title" id="diagnostics-title">诊断信息</h3>
+            <p id="managed-mq-note" class="usage-note" hidden>当前 Namespace 的 MQ 路由由部署配置管理</p>
+            <button id="open-mq-settings" type="button" hidden>设置当前 Namespace 的 MQ Gateway</button>
+            <ul class="diagnostics-list"></ul>
+          </section>
         </section>
       </aside>
-      <section class="list-panel" aria-label="实例列表区域">
-        <section class="table-panel" aria-label="实例列表"></section>
-      </section>
+      <div class="dashboard-main">
+        <section class="scope-panel" aria-label="批量操作范围">
+          <div class="scope-header">
+            <div class="namespace-filter"></div>
+            <div class="scope-actions">
+              <div class="batch-actions" aria-label="批量操作"></div>
+              <button data-action="refresh">刷新实例</button>
+            </div>
+          </div>
+          <div class="batch-filters"></div>
+        </section>
+        <section class="instances-panel" aria-labelledby="instance-list-title">
+          <header class="table-header">
+            <h2 class="section-title" id="instance-list-title">实例列表</h2>
+            <span class="usage-note" id="instance-mq-scope"></span>
+          </header>
+          <div class="table-panel"></div>
+        </section>
+      </div>
     </div>
   </main>
+
+<dialog id="mq-settings-dialog" aria-labelledby="mq-settings-title">
+  <h2 class="modal-title" id="mq-settings-title">设置 MQ Gateway</h2>
+  <p class="usage-note" id="mq-settings-scope"></p>
+  <form class="role-form" id="mq-settings-form">
+    <div class="field">
+      <label for="mq-settings-url">Gateway API 地址</label>
+      <input id="mq-settings-url" type="text" placeholder="/tools-pre/ 或 http://gateway:10403/ops/mq/" required autocomplete="off">
+      <small class="usage-note">同一台 Nacos 转发时可填 /tools-pre/ 这样的路径；独立 Gateway 则填完整 URL。</small>
+    </div>
+    <div class="modal-error" id="mq-settings-error" role="alert" hidden></div>
+    <p id="mq-settings-result" class="usage-note" role="status"></p>
+    <div class="modal-actions">
+      <button id="cancel-mq-settings" type="button">取消</button>
+      <button id="test-mq-settings" type="button">测试连接</button>
+      <button id="save-mq-settings" class="primary" type="submit">保存并读取 MQ 状态</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="role-manager" aria-labelledby="role-manager-title">
+  <h2 class="modal-title" id="role-manager-title">角色管理</h2>
+  <form class="role-form" id="create-user-form">
+    <h3>创建账号</h3>
+    <div class="environment-credentials">
+      <div class="field"><label for="new-user-name">用户名</label><input id="new-user-name" required autocomplete="off"></div>
+      <div class="field"><label for="new-user-password">初始密码（至少 12 个字符）</label><input id="new-user-password" type="password" minlength="12" required autocomplete="new-password"></div>
+      <div class="field"><label for="new-user-role">角色</label><select id="new-user-role"><option value="user">普通用户</option><option value="admin">管理员</option></select></div>
+    </div>
+    <div><button type="submit">创建账号</button></div>
+  </form>
+  <form class="role-form" id="grants-form">
+    <h3>环境授权</h3>
+    <div class="field"><label for="grant-user">普通用户</label><select id="grant-user"></select></div>
+    <div class="role-grants" id="grant-environments"></div>
+    <div><button class="primary" id="save-grants" type="submit">保存授权</button></div>
+  </form>
+  <p id="role-status" role="status"></p>
+  <form class="manager-actions" method="dialog"><button value="close">关闭</button></form>
+</dialog>
+
+<dialog id="environment-manager" aria-labelledby="environment-manager-title">
+  <h2 class="modal-title" id="environment-manager-title">管理环境</h2>
+  <ul class="environment-list" id="environment-list"></ul>
+  <p class="usage-note" id="environment-manager-status" role="status"></p>
+  <form class="manager-actions" method="dialog">
+    <button value="close" autofocus>关闭</button>
+  </form>
+</dialog>
 
 <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-scope">
   <form method="dialog">
@@ -686,21 +846,14 @@
     </div>
   </form>
 </dialog>
-  <script src="/dashboard/mq.js?v=profiles"></script>
+  <script src="/dashboard/mq.js"></script>
   <script>
-    const LEGACY_NACOS_PROXY = "/nacos";
-    const NACOS_TARGET_KEY = "nacosDashboard.target";
-    let nacosProfiles = [];
-    let currentProfile = null;
+    const NACOS_PROXY_BASE_URL = "/nacos";
 
     const state = {
       // 每次新进入都从默认值开始,不清空 localStorage 里的"上次选择"
       // (避免刷新后还停留在上次的 namespace)
       namespaceId: "",
-      username: "",
-      password: "",
-      accessToken: "",
-      nacosProxy: "",
       nacosV3: null,
       connected: false,
       connectionRevision: 0,
@@ -711,26 +864,30 @@
         { id: "test", name: "test" }
       ],
       instances: [],
+      services: [],
+      selectedServices: new Set(),
+      selectedIps: new Set(),
+      selectedInstanceKeys: null,
       instancesNamespace: null,
       instancesNacosUpstream: null,
-      selectedKeys: new Set(),
       filters: {
-        serviceName: "",
-        ip: "",
         groupName: "",
         healthy: "all",
         enabled: "all",
         mqState: "",
         mqVersion: ""
       },
-      diagnostics: []
+      diagnostics: [],
+      operations: []
     };
 
     const selectors = {
-      toolbar: document.querySelector(".toolbar"),
+      namespace: document.querySelector(".namespace-filter"),
       summary: document.querySelector(".summary-grid"),
-      filter: document.querySelector(".filter-panel"),
+      filter: document.getElementById("instance-filters"),
       table: document.querySelector(".table-panel"),
+      batch: document.querySelector(".batch-filters"),
+      batchActions: document.querySelector(".batch-actions"),
       diagnostics: document.querySelector(".diagnostics-list")
     };
 
@@ -764,45 +921,134 @@
 
     console.assert(formatMetadataValue(true) === "是" && renderMetadata({ env: "prod", version: "1.0" }).includes("is-highlight"), "metadata formatter failed");
 
+    function operationStorageKey() {
+      return `nacosDashboard.operations:${account.id}`;
+    }
+
+    function loadOperationHistory() {
+      state.operations = [];
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(operationStorageKey()) || "[]");
+        if (Array.isArray(saved)) {
+          state.operations = saved.slice(0, 15);
+          for (const entry of state.operations) {
+            for (const item of entry.items) {
+              if (item.status === "submitting") {
+                item.status = "checking";
+                item.detail = "页面已刷新，请核对实例状态";
+              }
+            }
+          }
+        }
+      } catch {
+        state.operations = [];
+      }
+    }
+
+    function renderOperationHistory() {
+      const entries = state.operations.filter((entry) => entry.environmentId === activeEnvironmentId);
+      const latest = entries[0];
+      const latestSuccess = latest?.items.filter((item) => item.status === "success").length ?? 0;
+      const latestFailure = latest?.items.filter((item) => item.status === "failure").length ?? 0;
+      document.getElementById("operation-summary").textContent = latest
+        ? `${latest.label} · 成功 ${latestSuccess} · 失败 ${latestFailure} · 待确认 ${latest.items.length - latestSuccess - latestFailure}`
+        : "暂无操作";
+      const history = document.getElementById("operation-history");
+      const expanded = new Set([...history.querySelectorAll("details[open]")].map((entry) => entry.dataset.operationId));
+      history.innerHTML = entries.map((entry, index) => {
+        const success = entry.items.filter((item) => item.status === "success").length;
+        const failure = entry.items.filter((item) => item.status === "failure").length;
+        const pending = entry.items.length - success - failure;
+        const labels = { success: "成功", failure: "失败", submitting: "提交中", checking: "待确认" };
+        return `<details class="operation-entry" data-operation-id="${escapeHtml(entry.id)}"
+            ${expanded.has(entry.id) || (index === 0 && !history.querySelector(`[data-operation-id="${entry.id}"]`)) ? "open" : ""}>
+          <summary>${escapeHtml(new Date(entry.time).toLocaleTimeString())} · ${escapeHtml(entry.label)} · ${escapeHtml(entry.namespace)}
+            <span class="operation-counts">
+              <span class="operation-success">成功 ${success}</span> ·
+              <span class="operation-failure">失败 ${failure}</span> ·
+              <span class="operation-pending">处理中 / 待确认 ${pending}</span>
+            </span>
+          </summary>
+          <ul class="operation-targets">${entry.items.map((item) => `<li>
+            <span>${escapeHtml(item.label)}</span>
+            <strong class="operation-${["success", "failure"].includes(item.status) ? item.status : "pending"}">${labels[item.status]}</strong>
+            <span class="usage-note">${escapeHtml(item.detail)}</span>
+          </li>`).join("")}</ul>
+        </details>`;
+      }).join("") || '<p class="usage-note">当前环境暂无操作记录。</p>';
+    }
+
+    function updateOperationHistory() {
+      if (account) {
+        try {
+          sessionStorage.setItem(operationStorageKey(), JSON.stringify(state.operations));
+        } catch {
+          // 操作记录仍可在当前页面查看。
+        }
+      }
+      renderOperationHistory();
+    }
+
+    function beginOperation(label, kind, desired, items, group) {
+      const time = Date.now();
+      const entry = {
+        id: `${time}-${state.operations.length}`, time, label, kind, desired, group,
+        environmentId: activeEnvironmentId, namespace: state.instancesNamespace || state.namespaceId || "public",
+        items: items.map((item) => ({ ...item, status: "submitting", detail: "" }))
+      };
+      state.operations.unshift(entry);
+      state.operations = state.operations.slice(0, 15);
+      updateOperationHistory();
+      return entry;
+    }
+
+    function awaitingOperations(kind, namespace) {
+      return state.operations.filter((entry) => entry.kind === kind && entry.environmentId === activeEnvironmentId &&
+        entry.namespace === namespace && entry.items.some((item) => item.status === "checking"));
+    }
+
+    function confirmNacosOperations(namespace) {
+      const observed = new Map(state.instances.map((item) => [item.key, item]));
+      let changed = false;
+      for (const entry of awaitingOperations("nacos", namespace)) {
+        for (const item of entry.items) {
+          if (item.status === "checking" && observed.get(item.key)?.enabled === entry.desired) {
+            item.status = "success";
+            item.detail = entry.desired ? "已确认上线" : "已确认下线";
+            changed = true;
+          }
+        }
+      }
+      if (changed) updateOperationHistory();
+    }
+
     function pushDiagnostic(message) {
       state.diagnostics.unshift(`${new Date().toLocaleTimeString()} ${message}`);
       state.diagnostics = state.diagnostics.slice(0, 8);
     }
 
-    function tokenKey() {
-      return currentProfile
-        ? `nacosDashboard.accessToken.${currentProfile.id}.${currentProfile.url}`
-        : "nacosDashboard.accessToken";
-    }
-
-    function saveAccessToken(token) {
-      state.accessToken = token;
-      if (token) sessionStorage.setItem(tokenKey(), token);
-      else sessionStorage.removeItem(tokenKey());
+    function normalizeBaseUrl(url) {
+      return url.trim().replace(/\/+$/, "");
     }
 
     function buildUrl(path, params = {}) {
-      const url = new URL(`${state.nacosProxy}${path}`, window.location.origin);
+      const baseUrl = normalizeBaseUrl(NACOS_PROXY_BASE_URL);
+      const url = new URL(`${baseUrl}${path}`, window.location.origin);
       Object.entries(params).forEach(([key, value]) => {
         if (value !== undefined && value !== null && value !== "") {
           url.searchParams.set(key, value);
         }
       });
-      if (state.accessToken && !path.startsWith("/v3/")) {
-        url.searchParams.set("accessToken", state.accessToken);
-      }
       return url;
     }
 
-    async function requestJson(path, params = {}, { nacosScope, retried = false, ...options } = {}) {
+    async function requestJson(path, params = {}, { nacosScope, ...options } = {}) {
+      if (!activeEnvironmentId) throw new Error("请先选择 Nacos 环境");
+      const headers = new Headers(options.headers);
+      headers.set("X-Dashboard-Environment", activeEnvironmentId);
+      const response = await fetch(buildUrl(path, params), { cache: "no-store", ...options, headers });
+      await checkSession(response);
       const v3 = path.startsWith("/v3/");
-      const isLogin = path.includes("/auth/");
-      if (v3 && !isLogin && state.accessToken) {
-        const headers = new Headers(options.headers);
-        headers.set("accessToken", state.accessToken);
-        options.headers = headers;
-      }
-      const response = await fetch(buildUrl(path, params), { cache: "no-store", ...options });
       if (nacosScope) {
         const upstream = response.headers.get("X-Nacos-Upstream");
         if (nacosScope.upstream !== undefined && nacosScope.upstream !== upstream) {
@@ -820,13 +1066,9 @@
         }
         throw new Error(`接口请求失败：${path}，HTTP ${response.status}，响应摘要：${text.slice(0, 160)}`);
       }
-      const failed = v3 && !isLogin ? Number(data.code) !== 0 : data.code >= 400;
+      const failed = v3 ? Number(data.code) !== 0 : data.code >= 400;
       if (!response.ok || failed) {
         const message = data.message || data.error || `接口请求失败：${path}，HTTP ${response.status}`;
-        if (!retried && !isLogin && /token expired/i.test(message) && state.username && state.password) {
-          await loginIfNeeded(true);
-          return requestJson(path, params, { ...options, nacosScope, retried: true });
-        }
         throw new Error(message);
       }
       return data;
@@ -907,8 +1149,8 @@
     function getFilteredInstances() {
       return state.instances
         .filter((item) => {
-          if (state.filters.serviceName && item.serviceName !== state.filters.serviceName) return false;
-          if (state.filters.ip && String(item.ip) !== state.filters.ip) return false;
+          if (state.selectedServices.size && !state.selectedServices.has(serviceKey(item))) return false;
+          if (state.selectedIps.size && !state.selectedIps.has(String(item.ip))) return false;
           if (state.filters.groupName && item.groupName !== state.filters.groupName) return false;
           if (state.filters.healthy !== "all" && String(item.healthy) !== state.filters.healthy) return false;
           if (state.filters.enabled !== "all" && String(item.enabled) !== state.filters.enabled) return false;
@@ -947,41 +1189,76 @@
       return options;
     }
 
-    function getServiceOptions() {
-      return Array.from(new Set(state.instances.map((item) => item.serviceName))).sort();
+    function serviceKey(instance) {
+      return `${instance.groupName}@@${instance.serviceName}`;
     }
 
-    function getFilterSummaryText() {
-      return `${state.connected ? "已连接 Nacos" : "等待连接 Nacos"} · 当前显示 ${getFilteredInstances().length} / ${state.instances.length}`;
+    function getBatchTargets(rows = getFilteredInstances()) {
+      if (!state.connected) return [];
+      if (state.selectedInstanceKeys) return rows.filter((item) => state.selectedInstanceKeys.has(item.key));
+      return state.selectedServices.size && state.selectedIps.size ? rows : [];
     }
 
-    function updateFilterSummaryText() {
-      const summary = selectors.filter.querySelector("[data-filter-summary]");
-      if (summary) {
-        summary.textContent = getFilterSummaryText();
+    function renderBatchFilters() {
+      const serviceGroups = new Map();
+      for (const key of state.services) {
+        const { groupName, serviceName } = splitServiceName(key);
+        if (!serviceGroups.has(groupName)) serviceGroups.set(groupName, []);
+        serviceGroups.get(groupName).push([key, serviceName]);
       }
+      const ips = [...new Set(state.instances
+        .filter((item) => !state.selectedServices.size || state.selectedServices.has(serviceKey(item)))
+        .map((item) => String(item.ip)).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+      function renderOptions(kind, options, selected) {
+        return options.map(([key, label]) => `
+          <label><input type="checkbox" data-batch-filter="${kind}" value="${escapeHtml(key)}"
+            ${selected.has(key) ? "checked" : ""}><span>${escapeHtml(label)}</span></label>
+        `).join("") || "<span>暂无选项</span>";
+      }
+
+      const disabled = switchingEnvironment || state.loading || mq.isOperating() ? "disabled" : "";
+      const serviceOptions = [...serviceGroups].map(([groupName, options]) => `
+        <div class="service-group">
+          <h3>${escapeHtml(groupName)}</h3>
+          <div class="batch-options">
+            ${renderOptions("services", options, state.selectedServices)}
+          </div>
+        </div>
+      `).join("");
+
+      selectors.batch.innerHTML = `
+        <fieldset ${disabled}>
+          <legend>当前 Namespace 服务 · 已选 ${state.selectedServices.size} / ${state.services.length}</legend>
+          <label class="selection-control select-services">
+            <input type="checkbox" data-select-all-services
+              ${state.services.length && state.selectedServices.size === state.services.length ? "checked" : ""}
+              ${state.services.length ? "" : "disabled"}>全选服务
+          </label>
+          ${serviceOptions || "<span>暂无服务</span>"}
+        </fieldset>
+        <fieldset ${disabled}>
+          <legend>实例 IP · 已选 ${state.selectedIps.size}</legend>
+          <div class="batch-options ip-options">
+            ${renderOptions("ips", ips.map((ip) => [ip, ip]), state.selectedIps)}
+          </div>
+        </fieldset>`;
+      const allServices = selectors.batch.querySelector("[data-select-all-services]");
+      allServices.indeterminate = state.selectedServices.size > 0 && state.selectedServices.size < state.services.length;
     }
 
-    function renderToolbar() {
-      selectors.toolbar.innerHTML = `
-        ${nacosProfiles.length ? `
-          <div class="field span-2">
-            <label for="nacosTarget">环境</label>
-            <select id="nacosTarget" ${state.loading || mq.isOperating() ? "disabled" : ""}>
-              ${currentProfile ? "" : '<option value="" disabled selected>请选择环境</option>'}
-              ${nacosProfiles.map((profile) => `<option value="${profile.id}" ${profile === currentProfile ? "selected" : ""}>${escapeHtml(profile.label)}</option>`).join("")}
-            </select>
-          </div>` : ""}
-        <div class="field span-2">
-          <label for="username">用户名</label>
-          <input id="username" data-state="username" value="${escapeHtml(state.username)}" autocomplete="username">
-        </div>
-        <div class="field span-2">
-          <label for="password">密码 / token</label>
-          <input id="password" data-state="password" value="${escapeHtml(state.password)}" type="password" autocomplete="current-password">
-        </div>
-        <button class="primary span-1" data-action="connect" ${state.loading || !state.nacosProxy ? "disabled" : ""}>连接</button>
-      `;
+    function reconcileSelections() {
+      const services = new Set(state.services);
+      for (const key of state.selectedServices) {
+        if (!services.has(key)) state.selectedServices.delete(key);
+      }
+      const ips = new Set(state.instances
+        .filter((item) => !state.selectedServices.size || state.selectedServices.has(serviceKey(item)))
+        .map((item) => String(item.ip)));
+      for (const ip of state.selectedIps) {
+        if (!ips.has(ip)) state.selectedIps.delete(ip);
+      }
     }
 
     function renderSummary() {
@@ -995,61 +1272,38 @@
       `;
     }
 
-    function renderFilters() {
-      const stats = getStats();
+    function renderNamespace() {
       const namespaceOptions = getNamespaceOptions()
         .map((item) => `<option value="${escapeHtml(item.id)}" ${state.namespaceId === item.id ? "selected" : ""}>${escapeHtml(item.name || item.id)}</option>`)
         .join("");
-      const serviceOptions = getServiceOptions()
-        .map((serviceName) => `<option value="${escapeHtml(serviceName)}" ${state.filters.serviceName === serviceName ? "selected" : ""}>${escapeHtml(serviceName)}</option>`)
-        .join("");
-      const ipOptions = [...new Set([state.filters.ip, ...state.instances.map((item) => String(item.ip))].filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-        .map((ip) => `<option value="${escapeHtml(ip)}" ${state.filters.ip === ip ? "selected" : ""}>${escapeHtml(ip)}</option>`)
-        .join("");
+      const disabled = !state.connected || switchingEnvironment || state.loading || mq.isOperating();
+      selectors.namespace.innerHTML = `
+        <label for="namespaceId">Namespace</label>
+        <select id="namespaceId" data-state="namespaceId" ${disabled ? "disabled" : ""}>
+          ${namespaceOptions || '<option value="">等待连接环境</option>'}
+        </select>`;
+      const refresh = document.querySelector('[data-action="refresh"]');
+      refresh.disabled = !activeEnvironmentId || switchingEnvironment || state.loading || mq.isOperating();
+      refresh.textContent = state.loading ? "处理中…" : activeEnvironmentId && !state.connected ? "重新连接" : "刷新实例";
+    }
+
+    function renderFilters() {
+      const stats = getStats();
       const groupOptions = stats.groups
         .map((groupName) => `<option value="${escapeHtml(groupName)}" ${state.filters.groupName === groupName ? "selected" : ""}>${escapeHtml(groupName)}</option>`)
         .join("");
       const { states, versions } = mq.filters();
       const mqVersions = [...new Set([state.filters.mqVersion, ...versions].filter(Boolean))];
       selectors.filter.innerHTML = `
-        <div class="filter-header">
-          <h2 class="section-title">实例筛选</h2>
-          <span class="usage-note" data-filter-summary>${getFilterSummaryText()}</span>
-        </div>
-        <div class="filter-actions">
-          <button class="primary" data-action="refresh" ${state.loading || !state.nacosProxy ? "disabled" : ""}>${state.loading ? "刷新中…" : "刷新"}</button>
-          <button data-action="reset-filters">重置</button>
-        </div>
         <div class="filter-grid">
-          <div class="field namespace-filter span-2">
-            <label for="namespaceId">Namespace ID</label>
-            <select id="namespaceId" data-state="namespaceId" ${state.loading ? "disabled" : ""}>
-              ${namespaceOptions}
-            </select>
-          </div>
-          <div class="field span-3">
-            <label for="serviceName">服务</label>
-            <select id="serviceName" data-filter="serviceName">
-              <option value="">全部服务</option>
-              ${serviceOptions}
-            </select>
-          </div>
-          <div class="field span-2">
-            <label for="ip">IP</label>
-            <select id="ip" data-filter="ip">
-              <option value="">全部 IP</option>
-              ${ipOptions}
-            </select>
-          </div>
-          <div class="field span-2">
+          <div class="field">
             <label for="groupName">分组</label>
             <select id="groupName" data-filter="groupName">
               <option value="">全部分组</option>
               ${groupOptions}
             </select>
           </div>
-          <div class="field span-2">
+          <div class="field">
             <label for="healthy">健康状态</label>
             <select id="healthy" data-filter="healthy">
               <option value="all" ${state.filters.healthy === "all" ? "selected" : ""}>全部</option>
@@ -1057,7 +1311,7 @@
               <option value="false" ${state.filters.healthy === "false" ? "selected" : ""}>异常</option>
             </select>
           </div>
-          <div class="field span-2">
+          <div class="field">
             <label for="enabled">上线状态</label>
             <select id="enabled" data-filter="enabled">
               <option value="all" ${state.filters.enabled === "all" ? "selected" : ""}>全部</option>
@@ -1085,59 +1339,68 @@
 
     function renderTable() {
       const rows = getFilteredInstances();
-      const visibleKeys = new Set(rows.map((item) => item.key));
-      for (const key of state.selectedKeys) {
-        if (!visibleKeys.has(key)) state.selectedKeys.delete(key);
-      }
-      const selectedCount = state.selectedKeys.size;
-      const mqTargets = rows.filter((item) => state.selectedKeys.has(item.key)).map(mq.match);
+      const batchTargets = getBatchTargets(rows);
+      const selectedCount = batchTargets.length;
+      const selectedKeys = new Set(batchTargets.map((item) => item.key));
+      const mqTargets = batchTargets.map(mq.match);
+      const pauseTargets = mq.eligibleTargets("PAUSE", mqTargets);
+      const resumeTargets = mq.eligibleTargets("RESUME", mqTargets);
+      const busy = switchingEnvironment || state.loading || mq.isOperating();
+      const writable = canWriteEnvironment();
       const tableRows = rows.map((item) => {
         const metadata = JSON.stringify(item.metadata || {});
         const consumer = mq.match(item);
         const rowClass = !item.healthy ? "is-risk" : (!item.enabled ? "is-offline" : "");
         return `
           <tr class="${rowClass}">
-            <td><input type="checkbox" data-select-instance data-key="${escapeHtml(item.key)}" ${state.selectedKeys.has(item.key) ? "checked" : ""}></td>
-            <td>${escapeHtml(item.serviceName)}</td>
-            <td>${escapeHtml(item.groupName || "DEFAULT_GROUP")}</td>
-            <td>${escapeHtml(item.ip)}:${escapeHtml(item.port)}</td>
-            <td>${escapeHtml(item.clusterName || "DEFAULT")}</td>
-            <td><span class="status ${item.healthy ? "good" : "bad"}">${item.healthy ? "健康" : "异常"}</span></td>
-            <td><span class="status ${item.enabled ? "good" : "warn"}">${item.enabled ? "上线" : "下线"}</span></td>
-            <td>${escapeHtml(item.weight)}</td>
-            <td class="metadata" title="${escapeHtml(metadata)}">${renderMetadata(item.metadata)}</td>
-            <td class="mq-status">${mq.renderInfo(consumer)}</td>
-            <td>
+            <td class="instance-service" data-label="服务名">
+              <label class="selection-control">
+                <input type="checkbox" data-select-instance value="${escapeHtml(item.key)}"
+                  aria-label="选择 ${escapeHtml(item.serviceName)} ${escapeHtml(item.ip)}:${escapeHtml(item.port)}"
+                  ${selectedKeys.has(item.key) ? "checked" : ""} ${busy ? "disabled" : ""}>
+                <span>${escapeHtml(item.serviceName)}</span>
+              </label>
+            </td>
+            <td data-label="分组">${escapeHtml(item.groupName || "DEFAULT_GROUP")}</td>
+            <td data-label="IP:端口">${escapeHtml(item.ip)}:${escapeHtml(item.port)}</td>
+            <td data-label="集群">${escapeHtml(item.clusterName || "DEFAULT")}</td>
+            <td data-label="健康"><span class="status ${item.healthy ? "good" : "bad"}">${item.healthy ? "健康" : "异常"}</span></td>
+            <td data-label="上线"><span class="status ${item.enabled ? "good" : "warn"}">${item.enabled ? "上线" : "下线"}</span></td>
+            <td data-label="权重">${escapeHtml(item.weight)}</td>
+            <td class="metadata" data-label="附加信息" title="${escapeHtml(metadata)}">${renderMetadata(item.metadata)}</td>
+            <td class="mq-status" data-label="MQ 消费">${mq.renderInfo(consumer)}</td>
+            <td class="instance-actions" data-label="操作">
               <div class="row-actions">
-                ${item.enabled
-                  ? `<button class="danger" data-action="single-disable" data-key="${escapeHtml(item.key)}" ${state.loading ? "disabled" : ""}>下线</button>`
-                  : `<button class="success" data-action="single-enable" data-key="${escapeHtml(item.key)}" ${state.loading ? "disabled" : ""}>上线</button>`}
-                ${mq.renderActions(consumer, item.key)}
+                ${!writable ? "—" : item.enabled
+                  ? `<button class="danger" data-action="single-disable" data-key="${escapeHtml(item.key)}" ${busy ? "disabled" : ""}>下线</button>`
+                  : `<button class="success" data-action="single-enable" data-key="${escapeHtml(item.key)}" ${busy ? "disabled" : ""}>上线</button>`}
+                ${writable ? mq.renderActions(consumer, item.key) : ""}
               </div>
             </td>
           </tr>
         `;
       }).join("");
+      selectors.batchActions.innerHTML = writable ? `
+        <button class="success" data-action="batch-enable" ${selectedCount === 0 || busy ? "disabled" : ""}>批量上线</button>
+        <button class="danger" data-action="batch-disable" ${selectedCount === 0 || busy ? "disabled" : ""}>批量下线</button>
+        <button data-action="mq-batch-PAUSE" ${!busy && mq.canAct("PAUSE", pauseTargets) ? "" : "disabled"}>批量暂停消费（${pauseTargets.length}）</button>
+        <button data-action="mq-batch-RESUME" ${!busy && mq.canAct("RESUME", resumeTargets) ? "" : "disabled"}>批量恢复消费（${resumeTargets.length}）</button>
+      ` : activeEnvironmentId ? '<span class="permission-label">只读环境</span>' : "";
+      document.getElementById("instance-mq-scope").textContent = mq.statusText();
       selectors.table.innerHTML = `
         ${state.loading ? `<div class="loading-overlay">正在处理,请稍候…</div>` : ""}
-        <div class="table-header">
-          <h2 class="section-title">实例列表</h2>
-          <span class="usage-note">${escapeHtml(mq.statusText())}</span>
-        </div>
         <div class="batch-bar">
+          <label class="selection-control">
+            <input type="checkbox" data-select-all-instances
+              ${rows.length && selectedCount === rows.length ? "checked" : ""}
+              ${busy || !rows.length ? "disabled" : ""}>全选当前实例
+          </label>
           <span>已选 ${selectedCount} 个实例 · 当前显示 ${rows.length} / ${state.instances.length}</span>
-          <div class="batch-actions">
-            <button class="success" data-action="batch-enable" ${selectedCount === 0 || state.loading ? "disabled" : ""}>批量上线</button>
-            <button class="danger" data-action="batch-disable" ${selectedCount === 0 || state.loading ? "disabled" : ""}>批量下线</button>
-            <button data-action="mq-batch-PAUSE" ${mq.canAct("PAUSE", mqTargets) ? "" : "disabled"}>批量暂停消费</button>
-            <button data-action="mq-batch-RESUME" ${mq.canAct("RESUME", mqTargets) ? "" : "disabled"}>批量恢复消费</button>
-          </div>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="instance-table" role="table" aria-label="实例列表">
             <thead>
               <tr>
-                <th style="width:42px"><input type="checkbox" data-action="toggle-all" ${rows.length > 0 && rows.every((item) => state.selectedKeys.has(item.key)) ? "checked" : ""}></th>
                 <th>服务名</th>
                 <th>分组</th>
                 <th>IP:端口</th>
@@ -1151,55 +1414,44 @@
               </tr>
             </thead>
             <tbody>
-              ${tableRows || `<tr><td colspan="11"><div class="empty">暂无实例。请确认 nginx /nacos 代理可用并连接后拉取实时实例</div></td></tr>`}
+              ${tableRows || `<tr><td colspan="10"><div class="empty">暂无实例。连接环境后可查看实时实例</div></td></tr>`}
             </tbody>
           </table>
         </div>
       `;
+      const allInstances = selectors.table.querySelector("[data-select-all-instances]");
+      allInstances.indeterminate = selectedCount > 0 && selectedCount < rows.length;
     }
 
     function renderDiagnostics() {
       const messages = state.diagnostics.length
         ? state.diagnostics
-        : ["请确认 nginx /nacos 代理可用并连接"];
+        : ["请先选择并连接 Nacos 环境"];
       selectors.diagnostics.innerHTML = messages.map((message) => `<li>${escapeHtml(message)}</li>`).join("");
     }
 
     function render() {
-      renderToolbar();
+      renderEnvironmentControls();
+      renderBatchFilters();
+      renderNamespace();
       renderSummary();
       renderFilters();
       renderTable();
       renderDiagnostics();
+      renderOperationHistory();
     }
 
-    async function usesNacosV3() {
-      const response = await fetch(`${state.nacosProxy}/v3/admin/core/state`, {
+    async function readNacosVersion() {
+      if (state.nacosV3 !== null) return;
+      const response = await fetch("/api/nacos-version", {
+        headers: { "X-Dashboard-Environment": activeEnvironmentId },
         cache: "no-store",
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(15000)
       });
-      if (response.status === 404 || response.status === 410) return false;
-      if (!response.ok) throw new Error(`无法读取 Nacos 版本，HTTP ${response.status}`);
+      await checkSession(response);
       const payload = await response.json();
-      if (payload.code !== 0 || !payload.data?.version) throw new Error("无法识别 Nacos 接口版本");
-      return true;
-    }
-
-    async function loginIfNeeded(force = false) {
-      if (state.nacosV3 === null) state.nacosV3 = await usesNacosV3();
-      if (state.accessToken && !force) return;
-      if (force) saveAccessToken("");
-      if (!state.username && state.password) {
-        saveAccessToken(state.password);
-        return;
-      }
-      if (!state.username || !state.password) return;
-      const connectionRevision = state.connectionRevision;
-      const body = new URLSearchParams({ username: state.username, password: state.password });
-      const path = state.nacosV3 ? "/v3/auth/user/login" : "/v1/auth/users/login";
-      const data = await requestJson(path, {}, { method: "POST", body });
-      if (connectionRevision !== state.connectionRevision) return;
-      saveAccessToken(data.accessToken || data.data?.accessToken || "");
+      if (!response.ok) throw new Error(payload.message || `无法识别 Nacos 管理接口，HTTP ${response.status}`);
+      state.nacosV3 = payload.version === 3;
     }
 
     async function loadServices(nacosScope) {
@@ -1226,17 +1478,15 @@
     async function loadInstancesForService(rawServiceName, nacosScope) {
       const { groupName, serviceName } = splitServiceName(rawServiceName);
       const target = { serviceName, groupName, namespaceId: nacosScope.namespace };
-      if (state.nacosV3) {
-        const data = await requestJson("/v3/admin/ns/instance/list", target, { nacosScope });
-        return getCatalogInstances(data).map((host) => normalizeInstance(serviceName, host, groupName));
-      }
+      const path = state.nacosV3 ? "/v3/admin/ns/instance/list" : "/v1/ns/catalog/instances";
+      const filters = state.nacosV3 ? {} : { clusterName: "DEFAULT" };
       const instances = [];
       let pageNo = 1;
       let count = 0;
       do {
-        const data = await requestJson("/v1/ns/catalog/instances", {
+        const data = await requestJson(path, {
           ...target,
-          clusterName: "DEFAULT",
+          ...filters,
           pageSize: 500,
           pageNo
         }, { nacosScope });
@@ -1253,19 +1503,21 @@
       const services = await loadServices(nacosScope);
       const batches = await Promise.all(services.map((service) => loadInstancesForService(service, nacosScope)));
       state.instances = batches.flat();
+      state.services = [...new Set(services.map((key) => serviceKey(splitServiceName(key))))].sort();
+      reconcileSelections();
       state.instancesNamespace = nacosScope.namespace || "public";
       state.instancesNacosUpstream = nacosScope.upstream;
       state.connected = true;
+      confirmNacosOperations(state.instancesNamespace);
       return services.length;
     }
 
-    // 仅重查当前 namespace 下的 services + instances,不重置 filters / namespaces
-    // 用于切 serviceName filter 时拉最新数据
+    // 刷新当前 Namespace 的服务和实例
     async function reloadInstances() {
       state.loading = true;
       render();
       try {
-        await loginIfNeeded();
+        await readNacosVersion();
         const count = await loadNamespaceInstances();
         pushDiagnostic(`已刷新 ${count} 个服务、${state.instances.length} 个实例`);
       } catch (error) {
@@ -1277,11 +1529,12 @@
       }
     }
 
-    async function connectAndLoad(forceLogin = false) {
+    async function connectAndLoad() {
+      let failure = "";
       state.loading = true;
       render();
       try {
-        await loginIfNeeded(forceLogin);
+        await readNacosVersion();
         try {
           const path = state.nacosV3 ? "/v3/admin/core/namespace/list" : "/v1/console/namespaces";
           const data = await requestJson(path);
@@ -1297,18 +1550,21 @@
             }
           }
         } catch (error) {
+          if (/鉴权失败|权限|请联系管理员/.test(explainError(error))) throw error;
           pushDiagnostic(`命名空间列表加载失败，继续使用当前 Namespace：${explainError(error)}`);
         }
         const count = await loadNamespaceInstances();
-        state.selectedKeys.clear();
         pushDiagnostic(`连接成功，已加载 ${count} 个服务、${state.instances.length} 个实例`);
       } catch (error) {
-        pushDiagnostic(explainError(error));
+        state.connected = false;
+        failure = explainError(error);
+        pushDiagnostic(failure);
       } finally {
         state.loading = false;
         render();
       }
       await mq.refresh();
+      return failure;
     }
 
     function clearConnection() {
@@ -1316,9 +1572,12 @@
       state.connected = false;
       state.nacosV3 = null;
       state.instances = [];
+      state.services = [];
+      state.selectedServices.clear();
+      state.selectedIps.clear();
+      state.selectedInstanceKeys = null;
       state.instancesNamespace = null;
       state.instancesNacosUpstream = null;
-      state.selectedKeys.clear();
       mq.reset();
     }
 
@@ -1344,25 +1603,33 @@
     }
 
     async function runBatch(enabled, explicitKeys) {
-      const keySet = explicitKeys ? new Set(explicitKeys) : state.selectedKeys;
-      const selected = state.instances.filter((item) => keySet.has(item.key));
+      if (!canWriteEnvironment() || state.loading || mq.isOperating()) return;
+      const selected = explicitKeys
+        ? state.instances.filter((item) => explicitKeys.includes(item.key))
+        : getBatchTargets();
       if (selected.length === 0) return;
       state.loading = true;
       render();
-      const results = [];
-      for (const instance of selected) {
+      const entry = beginOperation(
+        `${explicitKeys ? "实例" : "批量"}${enabled ? "上线" : "下线"}`, "nacos", enabled,
+        selected.map((instance) => ({
+          key: instance.key,
+          label: `${instance.serviceName} · ${instance.ip}:${instance.port} · ${instance.groupName} / ${instance.clusterName}`
+        }))
+      );
+      for (const [index, instance] of selected.entries()) {
+        const item = entry.items[index];
         try {
-          await updateInstanceEnabled(instance, enabled);
-          results.push({ ok: true, instance });
+          const result = await updateInstanceEnabled(instance, enabled);
+          if (result === false || result === "false" || result?.data === false) throw new Error("Nacos 未接受状态更新");
+          item.status = "checking";
+          item.detail = "请求已受理，等待实例状态确认";
         } catch (error) {
-          results.push({ ok: false, instance, error: explainError(error) });
+          item.status = "failure";
+          item.detail = explainError(error).slice(0, 180);
         }
+        updateOperationHistory();
       }
-      state.selectedKeys.clear();
-      pushDiagnostic(`批量${enabled ? "上线" : "下线"}完成：成功 ${results.filter((item) => item.ok).length}，失败 ${results.filter((item) => !item.ok).length}`);
-      results
-        .filter((item) => !item.ok)
-        .forEach((item) => pushDiagnostic(`${item.instance.serviceName} ${item.instance.ip}:${item.instance.port} 失败：${item.error}`));
       // Nacos catalog 在 PUT 后偶发不立即刷新,延迟 1s 再拉一次列表。
       // 同步等,期间列表顶部 loading bar 一直显示,等 connectAndLoad 完成(它 finally 会 render 关 loading)
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -1380,46 +1647,50 @@
 
     function applyFilterChange(target) {
       updateStateFromInput(target);
-      state.selectedKeys.clear();
       render();
     }
 
-    // 切 serviceName filter 时重查服务端(其他 filter 走纯 client filter)
-    async function reloadOnFilterChange(target) {
-      updateStateFromInput(target);
-      state.selectedKeys.clear();
-      if (!state.loading) await reloadInstances();
-    }
-
-    document.addEventListener("input", (event) => {
-      const target = event.target;
-      if (target.matches("[data-state], [data-filter]")) {
-        updateStateFromInput(target);
-        if (target.dataset.filter) {
-          state.selectedKeys.clear();
-          renderSummary();
-          renderTable();
-          updateFilterSummaryText();
-        }
-      }
-    });
-
     document.addEventListener("change", async (event) => {
       const target = event.target;
-      if (target.id === "nacosTarget") {
-        if (state.loading || mq.isOperating() || !nacosProfiles.some((profile) => profile.id === target.value)) {
-          target.value = currentProfile?.id || "";
-          return;
-        }
-        localStorage.setItem(NACOS_TARGET_KEY, target.value);
-        const url = new URL(window.location.href);
-        url.searchParams.set("target", target.value);
-        window.location.assign(url.href);
+      if (switchingEnvironment || state.loading || mq.isOperating()) return;
+      if (target.matches("[data-select-all-services]")) {
+        state.selectedServices = new Set(target.checked ? state.services : []);
+        reconcileSelections();
+        renderBatchFilters();
+        selectors.batch.querySelector("[data-select-all-services]").focus();
+        renderTable();
         return;
       }
-      if (target.matches("[data-select-instance]")) {
-        target.checked ? state.selectedKeys.add(target.dataset.key) : state.selectedKeys.delete(target.dataset.key);
-        render();
+      if (target.matches("[data-select-all-instances], [data-select-instance]")) {
+        const rows = getFilteredInstances();
+        const selectAll = target.matches("[data-select-all-instances]");
+        if (selectAll) {
+          state.selectedInstanceKeys = new Set(target.checked ? rows.map((item) => item.key) : []);
+        } else {
+          const selected = new Set(getBatchTargets(rows).map((item) => item.key));
+          if (target.checked) selected.add(target.value);
+          else selected.delete(target.value);
+          state.selectedInstanceKeys = selected;
+        }
+        renderTable();
+        const next = selectAll ? selectors.table.querySelector("[data-select-all-instances]")
+          : [...selectors.table.querySelectorAll("[data-select-instance]")].find((input) => input.value === target.value);
+        next?.focus();
+        return;
+      }
+      if (target.matches("[data-batch-filter]")) {
+        const selected = target.dataset.batchFilter === "services" ? state.selectedServices : state.selectedIps;
+        if (target.checked) selected.add(target.value);
+        else selected.delete(target.value);
+        reconcileSelections();
+        renderBatchFilters();
+        for (const option of selectors.batch.querySelectorAll("[data-batch-filter]")) {
+          if (option.dataset.batchFilter === target.dataset.batchFilter && option.value === target.value) {
+            option.focus();
+            break;
+          }
+        }
+        renderTable();
       }
       if (target.matches("[data-state]")) {
         updateStateFromInput(target);
@@ -1429,61 +1700,46 @@
         }
       }
       if (target.matches("[data-filter]")) {
-        // serviceName 切换时重查服务端(数据可能已变),其他 filter 走纯 client filter
-        if (target.dataset.filter === "serviceName") {
-          await reloadOnFilterChange(target);
-        } else {
-          applyFilterChange(target);
-        }
-      }
-    });
-
-    document.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
-      if (event.isComposing || event.keyCode === 229) return; // 中文输入法选词中,不当作回车提交
-      const target = event.target;
-      if (target.matches('[data-state="username"], [data-state="password"]')) {
-        event.preventDefault();
-        const connectButton = document.querySelector('[data-action="connect"]');
-        if (connectButton && !connectButton.disabled) {
-          connectButton.click();
-        }
+        applyFilterChange(target);
       }
     });
 
     document.addEventListener("click", async (event) => {
       const target = event.target.closest("[data-action]");
-      if (!target) return;
+      if (!target || switchingEnvironment || state.loading || mq.isOperating()) return;
       const action = target.dataset.action;
       if (action === "reset-filters") {
+        state.selectedServices.clear();
+        state.selectedIps.clear();
+        state.selectedInstanceKeys = null;
         state.filters = {
-          serviceName: "",
-          ip: "",
           groupName: "",
           healthy: "all",
           enabled: "all",
           mqState: "",
           mqVersion: ""
         };
-        state.selectedKeys.clear();
         render();
       }
-      if (action === "connect") {
-        state.username = selectors.toolbar.querySelector('[data-state="username"]').value;
-        state.password = selectors.toolbar.querySelector('[data-state="password"]').value;
-        clearConnection();
-        await connectAndLoad(Boolean(state.password));
-      }
       if (action === "refresh") {
-        if (state.loading) return;
-        await reloadInstances();
-        await mq.refresh();
+        const environment = environments.get(activeEnvironmentId);
+        if (account?.role === "admin" && environment && !environment.configured) {
+          showEnvironmentForm(environment);
+          return;
+        }
+        if (state.connected) {
+          await reloadInstances();
+          await mq.refresh();
+        } else {
+          await switchEnvironment(activeEnvironmentId);
+        }
       }
       if (action.startsWith("mq-")) {
-        const rows = getFilteredInstances().filter((item) =>
-          target.dataset.key ? item.key === target.dataset.key : state.selectedKeys.has(item.key)
-        );
-        mq.confirmAction(action.split("-").at(-1), rows.map(mq.match));
+        const operation = action.split("-").at(-1);
+        const rows = target.dataset.key
+          ? getFilteredInstances().filter((item) => item.key === target.dataset.key)
+          : getBatchTargets();
+        mq.confirmAction(operation, mq.eligibleTargets(operation, rows.map(mq.match)));
       }
       if (action === "batch-enable") {
         await runBatch(true);
@@ -1497,185 +1753,517 @@
       if (action === "single-disable") {
         await runBatch(false, [target.dataset.key]);
       }
-      if (action === "toggle-all") {
-        const rows = getFilteredInstances();
-        const allSelected = rows.length > 0 && rows.every((item) => state.selectedKeys.has(item.key));
-        rows.forEach((item) => {
-          if (allSelected) {
-            state.selectedKeys.delete(item.key);
-          } else {
-            state.selectedKeys.add(item.key);
+    });
+
+    const byId = (id) => document.getElementById(id);
+    const app = byId("app");
+    const environmentSelect = byId("nacos-environment");
+    const environmentStatus = byId("environment-status");
+    const environmentError = byId("environment-error");
+    const environmentDialog = byId("urlModal");
+    const environmentForm = byId("environment-form");
+    const environmentManager = byId("environment-manager");
+    const roleManager = byId("role-manager");
+    const mqSettingsDialog = byId("mq-settings-dialog");
+    const roleStatus = byId("role-status");
+    const accountOverlay = byId("account-overlay");
+    const accountForm = byId("account-form");
+    const accountSubmit = byId("account-submit");
+    const grantUser = byId("grant-user");
+    const environments = new Map();
+    let users = [];
+    let account = null;
+    let setupRequired = false;
+    let setupTokenRequired = false;
+    let activeEnvironmentId = "";
+    let editingEnvironmentId = "";
+    let mqSettingsScope;
+    let switchingEnvironment = false;
+
+    function showError(element, message) {
+      element.textContent = message;
+      element.hidden = !message;
+    }
+
+    function showAccountForm() {
+      clearConnection();
+      activeEnvironmentId = "";
+      environments.clear();
+      users = [];
+      state.operations = [];
+      account = null;
+      for (const dialog of [environmentManager, roleManager, mqSettingsDialog]) {
+        if (dialog.open) dialog.close();
+      }
+      environmentForm.reset();
+      environmentDialog.hidden = true;
+      accountForm.reset();
+      accountOverlay.hidden = false;
+      app.inert = true;
+      byId("account-title").textContent = setupRequired ? "创建首个管理员" : "登录 Nacos 实例运维";
+      byId("account-password").autocomplete = setupRequired ? "new-password" : "current-password";
+      byId("account-password").minLength = setupRequired ? 12 : 0;
+      byId("setup-token-field").hidden = !setupRequired || !setupTokenRequired;
+      byId("account-setup-token").required = setupRequired && setupTokenRequired;
+      accountSubmit.textContent = setupRequired ? "创建并登录" : "登录";
+      accountSubmit.disabled = false;
+      byId("account-username").focus();
+      render();
+    }
+
+    async function checkSession(response) {
+      if (response.status === 401 && account && !response.headers.has("X-Nacos-Upstream")) {
+        showAccountForm();
+        showError(byId("account-error"), "看板会话已过期，请重新登录");
+        throw new Error("看板会话已过期");
+      }
+    }
+
+    async function api(path, method = "GET", data) {
+      const response = await fetch(path, {
+        method,
+        headers: data === undefined ? undefined : { "Content-Type": "application/json" },
+        body: data === undefined ? undefined : JSON.stringify(data),
+        cache: "no-store"
+      });
+      if (path !== "/api/login") await checkSession(response);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `请求失败（${response.status}）`);
+      return result;
+    }
+
+    function canWriteEnvironment() {
+      return account && environments.get(activeEnvironmentId)?.permission === "write";
+    }
+
+    function renderEnvironmentControls() {
+      const busy = switchingEnvironment || state.loading || mq.isOperating();
+      const isAdmin = account?.role === "admin";
+      const current = environments.get(activeEnvironmentId);
+      environmentSelect.replaceChildren(new Option("选择环境", "", false, !current));
+      environmentSelect.options[0].disabled = true;
+      for (const env of environments.values()) {
+        const label = `${env.name}${env.production ? " · 生产" : ""}${env.permission === "read" ? " · 只读" : ""}`;
+        environmentSelect.add(new Option(label, env.id, false, env.id === activeEnvironmentId));
+      }
+      environmentSelect.disabled = !account || busy || !environments.size;
+      for (const id of ["manage-roles", "manage-environments", "add-environment", "edit-environment"]) {
+        byId(id).hidden = !isAdmin;
+        byId(id).disabled = busy || (id === "edit-environment" && !current);
+      }
+      const managedMq = current?.managedMqNamespaces?.includes(state.instancesNamespace);
+      byId("open-mq-settings").hidden = !isAdmin || !state.connected || managedMq;
+      byId("managed-mq-note").hidden = !state.connected || !managedMq;
+      byId("open-mq-settings").disabled = busy;
+      byId("account-label").textContent = account
+        ? `${account.username} · ${isAdmin ? "管理员" : "普通用户"}` : "";
+      byId("account-logout").hidden = !account;
+      byId("account-logout").disabled = busy;
+      environmentStatus.textContent = busy ? "正在连接或更新实例…"
+        : state.connected && current ? `已连接 · ${current.name}`
+        : account && !environments.size ? "暂无可访问的环境" : "环境未连接";
+    }
+
+    function pinEnvironment(id) {
+      const url = new URL(window.location.href);
+      if (id) url.searchParams.set("target", id);
+      else url.searchParams.delete("target");
+      window.history.replaceState(null, "", url);
+    }
+
+    function preferredEnvironmentKey() {
+      return `nacosDashboard.preferredEnvironment:${account.id}`;
+    }
+
+    async function loadEnvironments() {
+      const result = await api("/api/environments");
+      environments.clear();
+      for (const env of result.environments) environments.set(env.id, env);
+      if (activeEnvironmentId && !environments.has(activeEnvironmentId)) {
+        clearConnection();
+        activeEnvironmentId = "";
+        pinEnvironment("");
+      }
+    }
+
+    async function switchEnvironment(id) {
+      if (!environments.has(id) || switchingEnvironment || state.loading || mq.isOperating()) return;
+      switchingEnvironment = true;
+      clearConnection();
+      activeEnvironmentId = id;
+      pinEnvironment(id);
+      localStorage.setItem(preferredEnvironmentKey(), id);
+      state.namespaceId = environments.get(id).defaultNamespace || "";
+      state.namespaceOptions = [];
+      state.filters.groupName = "";
+      state.filters.mqState = "";
+      state.filters.mqVersion = "";
+      state.diagnostics = [];
+      environmentError.textContent = "";
+      try {
+        await loadEnvironments();
+        const environment = environments.get(id);
+        if (!environment) throw new Error("你没有此环境的访问权限");
+        if (!environment.configured) {
+          throw new Error(account?.role === "admin"
+            ? "此环境的 Nacos 凭据当前不可用，请在「连接设置」中重新保存"
+            : "此环境的 Nacos 凭据当前不可用，请联系看板管理员");
+        }
+        const failure = await connectAndLoad();
+        if (failure) throw new Error(failure);
+      } catch (error) {
+        environmentError.textContent = error.message;
+      } finally {
+        switchingEnvironment = false;
+        render();
+      }
+    }
+
+    function renderAuthFields() {
+      const mode = byId("environment-auth").value;
+      byId("environment-password-fields").hidden = mode !== "password";
+      byId("environment-token-field").hidden = mode !== "token";
+      byId("environment-remember-container").hidden = mode === "none";
+      byId("environment-username").required = byId("environment-password").required = mode === "password";
+      byId("environment-token").required = mode === "token";
+    }
+
+    function showEnvironmentForm(environment) {
+      editingEnvironmentId = environment?.id || "";
+      environmentForm.reset();
+      byId("environment-title").textContent = environment ? "Nacos 连接设置" : "添加 Nacos 环境";
+      byId("nacosEnvironmentName").value = environment?.name || "";
+      byId("nacosUrlInput").value = environment?.url || "";
+      byId("nacosUrlInput").readOnly = Boolean(environment);
+      byId("environment-auth").value = environment?.authMode || "password";
+      byId("environment-remember").checked = Boolean(environment?.rememberConnection);
+      byId("environment-type").value = environment && !environment.production ? "test" : "production";
+      byId("environment-default-namespace").value = environment?.defaultNamespace || "";
+      byId("environment-mq-routes").value = environment?.mqRoutes ? JSON.stringify(environment.mqRoutes, null, 2) : "";
+      renderAuthFields();
+      showError(byId("urlModalError"), "");
+      environmentDialog.hidden = false;
+      app.inert = true;
+      byId("nacosEnvironmentName").focus();
+    }
+
+    function closeEnvironmentForm() {
+      environmentForm.reset();
+      environmentDialog.hidden = true;
+      app.inert = !account;
+    }
+
+    function renderEnvironmentList() {
+      const list = byId("environment-list");
+      list.replaceChildren();
+      for (const env of environments.values()) {
+        const item = document.createElement("li");
+        const details = document.createElement("span");
+        details.textContent = `${env.name}${env.production ? " · 生产" : " · 非生产"}`;
+        const address = document.createElement("small");
+        address.textContent = env.url;
+        details.append(address);
+        const controls = document.createElement("div");
+        const edit = document.createElement("button");
+        edit.textContent = "设置";
+        edit.addEventListener("click", () => {
+          environmentManager.close();
+          showEnvironmentForm(env);
+        });
+        const remove = document.createElement("button");
+        remove.className = "danger";
+        remove.textContent = "删除";
+        remove.addEventListener("click", async () => {
+          if (!window.confirm(`删除环境「${env.name}」并移除已有授权？`)) return;
+          remove.disabled = true;
+          try {
+            await api(`/api/admin/environments/${env.id}`, "DELETE");
+            await loadEnvironments();
+            renderEnvironmentList();
+            render();
+          } catch (error) {
+            byId("environment-manager-status").textContent = error.message;
+          } finally {
+            remove.disabled = false;
           }
         });
-        render();
+        controls.append(edit, remove);
+        item.append(details, controls);
+        list.append(item);
       }
-    });
-
-    render();
-
-    // ---------- 启动弹窗:设置 Nacos 地址 ----------
-    const MODAL = {
-      overlay: document.getElementById("urlModal"),
-      input: document.getElementById("nacosUrlInput"),
-      error: document.getElementById("urlModalError"),
-      submit: document.getElementById("urlModalSubmit"),
-      defaultBtn: document.getElementById("urlModalDefault")
-    };
-
-    function showModalError(message) {
-      MODAL.error.textContent = message;
-      MODAL.error.hidden = false;
+      if (!environments.size) list.textContent = "暂无环境";
     }
 
-    function hideModalError() {
-      MODAL.error.hidden = true;
-      MODAL.error.textContent = "";
-    }
-
-    async function submitNacosUrl(url) {
-      MODAL.submit.disabled = true;
-      MODAL.defaultBtn.disabled = true;
-      hideModalError();
-      try {
-        const response = await fetch("/__admin__/api/nacos-url", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url })
-        });
-        const data = await response.json();
-        if (!response.ok || !data.ok) {
-          showModalError(data.error || `提交失败 (HTTP ${response.status})`);
-          MODAL.submit.disabled = false;
-          MODAL.defaultBtn.disabled = false;
-          return false;
-        }
-        if (sessionStorage.getItem("nacosDashboard.tokenNacosUrl") !== url) {
-          clearConnection();
-          saveAccessToken("");
-          sessionStorage.setItem("nacosDashboard.tokenNacosUrl", url);
-        }
-        state.nacosProxy = LEGACY_NACOS_PROXY;
-        state.accessToken = sessionStorage.getItem(tokenKey()) || "";
-        localStorage.setItem("nacosDashboard.nacosUrl", url);
-        MODAL.overlay.hidden = true;
-        render();
-        return true;
-      } catch (error) {
-        showModalError("网络错误:" + (error.message || error));
-        MODAL.submit.disabled = false;
-        MODAL.defaultBtn.disabled = false;
-        return false;
-      }
-    }
-
-    // 从用户输入里提取 Nacos API 基础地址(支持完整浏览器地址栏 URL)
-    // 完整控制台地址 http://nacos.example.test:8848/nacos/#/serviceManagement 会解析为 http://nacos.example.test:8848/nacos/。
-    function extractNacosBaseUrl(input) {
-      const text = (input || "").trim();
-      if (!text) return null;
-      // 提取 protocol://host[:port]
-      const match = text.match(/^(https?:\/\/[^\/\s?#]+)(\/[^?#]*)?([?#].*)?$/);
-      if (!match) return null;
-      const base = match[1]; // protocol://host:port
-      const path = (match[2] || "").toLowerCase();
-      if (!path.startsWith("/nacos")) return null;
-      return `${base}/nacos/`;
-    }
-
-    MODAL.submit.addEventListener("click", () => {
-      const raw = MODAL.input.value.trim();
-      if (!raw) {
-        showModalError("地址不能为空");
+    function renderGrants() {
+      const user = users.find((item) => item.id === grantUser.value);
+      const list = byId("grant-environments");
+      list.replaceChildren();
+      byId("save-grants").disabled = !user;
+      if (!user) {
+        list.textContent = "请选择普通用户";
         return;
       }
-      const url = extractNacosBaseUrl(raw);
-      if (!url) {
-        showModalError("无法识别 Nacos 地址,需要以 http(s)://host:port/nacos/ 开头");
-        return;
+      if (!environments.size) list.textContent = "暂无环境";
+      for (const env of environments.values()) {
+        const label = document.createElement("label");
+        label.textContent = `${env.name}${env.production ? " · 生产" : ""}`;
+        const select = document.createElement("select");
+        select.dataset.environmentId = env.id;
+        select.add(new Option("无权限", ""));
+        select.add(new Option("只读", "read"));
+        if (!env.production) select.add(new Option("读写", "write"));
+        select.value = user.grants.find((grant) => grant.environmentId === env.id)?.permission || "";
+        label.append(select);
+        list.append(label);
       }
-      submitNacosUrl(url);
-    });
+    }
 
-    MODAL.defaultBtn.addEventListener("click", () => {
-      MODAL.input.value = "http://127.0.0.1:8848/nacos/";
-      submitNacosUrl("http://127.0.0.1:8848/nacos/");
-    });
+    async function loadUsers(selectedId = grantUser.value) {
+      users = (await api("/api/admin/users")).users;
+      grantUser.replaceChildren(new Option("选择普通用户", ""));
+      for (const user of users.filter((item) => item.role === "user")) {
+        grantUser.add(new Option(user.username, user.id, false, user.id === selectedId));
+      }
+      renderGrants();
+    }
 
-    MODAL.input.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    async function openDashboard(user) {
+      account = user;
+      loadOperationHistory();
+      accountOverlay.hidden = true;
+      app.inert = false;
+      showError(byId("account-error"), "");
+      await loadEnvironments();
+      const requested = new URL(window.location.href).searchParams.get("target");
+      const preferred = localStorage.getItem(preferredEnvironmentKey());
+      const selected = requested ?? preferred;
+      environmentError.textContent = "";
+      render();
+      if (selected && environments.has(selected)) {
+        await switchEnvironment(selected);
+      } else if (requested !== null) {
+        environmentError.textContent = "此账号没有该环境的访问权限，请重新选择";
+      }
+    }
+
+    accountForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      MODAL.submit.click();
+      accountSubmit.disabled = true;
+      try {
+        const result = await api(setupRequired ? "/api/setup" : "/api/login", "POST", {
+          username: byId("account-username").value, password: byId("account-password").value,
+          setupToken: setupRequired && setupTokenRequired ? byId("account-setup-token").value : undefined
+        });
+        setupRequired = false;
+        await openDashboard(result.user);
+      } catch (error) {
+        if (accountOverlay.hidden) environmentError.textContent = error.message;
+        else showError(byId("account-error"), error.message);
+      } finally {
+        byId("account-password").value = "";
+        byId("account-setup-token").value = "";
+        accountSubmit.disabled = false;
+      }
     });
 
-    async function showNacosModal() {
-      let url = localStorage.getItem("nacosDashboard.nacosUrl");
-      if (!url) {
-        try {
-          const response = await fetch("/__admin__/api/nacos-url", {
-            cache: "no-store",
-            signal: AbortSignal.timeout(3000)
-          });
-          if (response.ok) url = (await response.json()).url;
-        } catch {
-          // 地址管理接口暂不可用时仍可手动填写。
-        }
-      }
-      MODAL.input.value = url || "http://127.0.0.1:8848/nacos/";
-      hideModalError();
-      MODAL.submit.disabled = false;
-      MODAL.defaultBtn.disabled = false;
-      MODAL.overlay.hidden = false;
-      setTimeout(() => {
-        MODAL.input.focus();
-        MODAL.input.select();
-      }, 50);
-    }
-    async function initializeNacosTarget() {
+    byId("account-logout").addEventListener("click", async () => {
       try {
-        const response = await fetch("/__admin__/api/nacos-profiles", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(3000)
-        });
-        if (response.status === 404) {
-          await showNacosModal();
-          return;
-        }
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const { profiles } = await response.json();
-        if (!Array.isArray(profiles)) throw new Error("环境配置格式不正确");
-        nacosProfiles = profiles.filter((profile) => typeof profile?.id === "string" && /^[a-z0-9-]+$/.test(profile.id) &&
-          typeof profile.label === "string" && typeof profile.url === "string" && extractNacosBaseUrl(profile.url));
-        if (!nacosProfiles.length) throw new Error("没有可用环境");
-
-        // 地址栏固定当前标签页，浏览器保存的选择只影响随后打开的页面。
-        const url = new URL(window.location.href);
-        const requested = url.searchParams.get("target");
-        const preferred = localStorage.getItem(NACOS_TARGET_KEY);
-        const previousUrl = localStorage.getItem("nacosDashboard.nacosUrl");
-        currentProfile = requested === null
-          ? nacosProfiles.find((profile) => profile.id === preferred) ||
-            nacosProfiles.find((profile) => profile.url === previousUrl) || nacosProfiles[0]
-          : nacosProfiles.find((profile) => profile.id === requested) || null;
-        if (!currentProfile) {
-          pushDiagnostic("此入口没有该环境，请重新选择");
-          render();
-          return;
-        }
-        if (requested === null) {
-          url.searchParams.set("target", currentProfile.id);
-          window.history.replaceState(null, "", url.href);
-        }
-        state.nacosProxy = `/nacos-targets/${currentProfile.id}`;
-        state.namespaceId = typeof currentProfile.namespace === "string" ? currentProfile.namespace : "";
-        state.accessToken = sessionStorage.getItem(tokenKey()) || "";
-        render();
-        if (state.accessToken) await connectAndLoad();
+        await api("/api/logout", "POST");
+        showAccountForm();
       } catch (error) {
-        pushDiagnostic(`读取 Nacos 环境失败：${error.message}`);
+        environmentError.textContent = error.message;
+      }
+    });
+
+    byId("add-environment").addEventListener("click", () => showEnvironmentForm());
+    byId("edit-environment").addEventListener("click", () => showEnvironmentForm(environments.get(activeEnvironmentId)));
+    byId("environment-auth").addEventListener("change", renderAuthFields);
+    byId("urlModalCancel").addEventListener("click", closeEnvironmentForm);
+    environmentSelect.addEventListener("change", () => switchEnvironment(environmentSelect.value));
+
+    environmentForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = byId("urlModalSubmit");
+      const cancel = byId("urlModalCancel");
+      if (submit.disabled) return;
+      submit.disabled = cancel.disabled = true;
+      try {
+        const routes = byId("environment-mq-routes").value.trim();
+        let mqRoutes;
+        try {
+          mqRoutes = routes ? JSON.parse(routes) : {};
+        } catch {
+          throw new Error("MQ 路由的 JSON 格式不正确");
+        }
+        const mode = byId("environment-auth").value;
+        const data = {
+          name: byId("nacosEnvironmentName").value,
+          url: byId("nacosUrlInput").value,
+          production: byId("environment-type").value === "production",
+          defaultNamespace: byId("environment-default-namespace").value,
+          mqRoutes,
+          connection: {
+            mode,
+            remember: mode !== "none" && byId("environment-remember").checked,
+            username: mode === "password" ? byId("environment-username").value.trim() : undefined,
+            secret: mode === "password" ? byId("environment-password").value
+              : mode === "token" ? byId("environment-token").value.trim() : undefined
+          }
+        };
+        const path = "/api/admin/environments";
+        const result = editingEnvironmentId
+          ? await api(`${path}/${editingEnvironmentId}`, "PUT", data)
+          : await api(path, "POST", data);
+        await loadEnvironments();
+        closeEnvironmentForm();
+        await switchEnvironment(result.id);
+      } catch (error) {
+        showError(byId("urlModalError"), error.message);
+      } finally {
+        submit.disabled = cancel.disabled = false;
+      }
+    });
+
+    byId("open-mq-settings").addEventListener("click", () => {
+      const environment = environments.get(activeEnvironmentId);
+      const namespace = state.instancesNamespace;
+      if (account?.role !== "admin" || !environment || !namespace) return;
+      mqSettingsScope = { id: environment.id, namespace };
+      byId("mq-settings-scope").textContent = `${environment.name} · Namespace ${namespace}`;
+      byId("mq-settings-url").value = environment.mqRoutes?.[namespace] || "";
+      showError(byId("mq-settings-error"), "");
+      byId("mq-settings-result").textContent = "";
+      mqSettingsDialog.showModal();
+    });
+
+    byId("cancel-mq-settings").addEventListener("click", () => mqSettingsDialog.close());
+    byId("mq-settings-url").addEventListener("input", () => {
+      byId("mq-settings-result").textContent = "";
+      showError(byId("mq-settings-error"), "");
+    });
+
+    byId("test-mq-settings").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const submit = byId("save-mq-settings");
+      const url = byId("mq-settings-url");
+      const result = byId("mq-settings-result");
+      if (!mqSettingsScope || submit.disabled || !url.reportValidity()) return;
+      const { id, namespace } = mqSettingsScope;
+      button.disabled = submit.disabled = url.readOnly = true;
+      showError(byId("mq-settings-error"), "");
+      result.textContent = "正在从看板服务器读取 MQ 状态…";
+      try {
+        const data = await api(`/api/admin/environments/${id}/mq-route/test`, "POST", { namespace, url: url.value });
+        result.textContent = `连接成功 · ${data.namespace} · ${data.instances} 个 MQ 实例`;
+      } catch (error) {
+        result.textContent = "";
+        showError(byId("mq-settings-error"), error.message);
+      } finally {
+        button.disabled = submit.disabled = url.readOnly = false;
+      }
+    });
+
+    byId("mq-settings-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = byId("save-mq-settings");
+      if (submit.disabled || !mqSettingsScope) return;
+      const { id, namespace } = mqSettingsScope;
+      submit.disabled = true;
+      try {
+        await api(`/api/admin/environments/${id}/mq-route`, "PUT", {
+          namespace, url: byId("mq-settings-url").value
+        });
+        await loadEnvironments();
+        mqSettingsDialog.close();
+        if (activeEnvironmentId === id && state.instancesNamespace === namespace) {
+          mq.reset();
+          await mq.refresh();
+        }
+      } catch (error) {
+        showError(byId("mq-settings-error"), error.message);
+      } finally {
+        submit.disabled = false;
+      }
+    });
+
+    byId("manage-environments").addEventListener("click", async () => {
+      byId("environment-manager-status").textContent = "";
+      environmentManager.showModal();
+      try {
+        await loadEnvironments();
+        renderEnvironmentList();
         render();
+      } catch (error) {
+        byId("environment-manager-status").textContent = error.message;
+      }
+    });
+
+    byId("manage-roles").addEventListener("click", async () => {
+      roleStatus.textContent = "";
+      roleManager.showModal();
+      try {
+        await loadEnvironments();
+        await loadUsers();
+      } catch (error) {
+        roleStatus.textContent = error.message;
+      }
+    });
+
+    grantUser.addEventListener("change", renderGrants);
+    byId("create-user-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      try {
+        const result = await api("/api/admin/users", "POST", {
+          username: byId("new-user-name").value,
+          password: byId("new-user-password").value,
+          role: byId("new-user-role").value
+        });
+        form.reset();
+        await loadUsers(result.user.id);
+        roleStatus.textContent = `已创建账号「${result.user.username}」`;
+      } catch (error) {
+        roleStatus.textContent = error.message;
+      } finally {
+        byId("new-user-password").value = "";
+        submit.disabled = false;
+      }
+    });
+
+    byId("grants-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const userId = grantUser.value;
+      if (!userId) return;
+      const submit = byId("save-grants");
+      submit.disabled = true;
+      try {
+        const grants = [...byId("grant-environments").querySelectorAll("select")].filter((item) => item.value)
+          .map((item) => ({ environmentId: item.dataset.environmentId, permission: item.value }));
+        await api(`/api/admin/users/${userId}/grants`, "PUT", { grants });
+        await loadUsers(userId);
+        roleStatus.textContent = "授权已保存";
+      } catch (error) {
+        roleStatus.textContent = error.message;
+      } finally {
+        submit.disabled = !grantUser.value;
+      }
+    });
+
+    async function initializeDashboard() {
+      try {
+        const session = await api("/api/session");
+        setupRequired = session.setupRequired;
+        setupTokenRequired = session.setupTokenRequired;
+        if (session.user) await openDashboard(session.user);
+        else showAccountForm();
+      } catch (error) {
+        showError(byId("account-error"), `无法初始化看板：${error.message}`);
       }
     }
-    initializeNacosTarget();
+
+    initializeDashboard();
   </script>
 </body>
 </html>

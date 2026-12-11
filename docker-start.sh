@@ -18,7 +18,6 @@ if [[ -n "${NACOS_STARTUP_URL:-}" ]]; then
     printf '%s\n' 'NACOS_STARTUP_URL 必须为 http(s)://host:port/nacos/ 格式' >&2
     exit 1
   fi
-  sed -E -i "s|(proxy_pass[[:space:]]+)https?://[^/]+/nacos/;|\1${NACOS_STARTUP_URL};|" "$TEMPLATE"
 fi
 
 # 0. 屏蔽 bin/ 里的 host 平台 nginx 软链接(指向 nginx-darwin-arm64 / nginx-windows-amd64.exe)
@@ -42,11 +41,17 @@ export DASHBOARD_ROOT="$PROJECT_DIR"
   echo "  default_type application/octet-stream;"
   echo "  access_log off;"
   echo "  sendfile on;"
-  envsubst '${DASHBOARD_ROOT}' < "$TEMPLATE"
+  if [[ -n "${NACOS_STARTUP_URL:-}" ]]; then
+    sed -E "s|(proxy_pass[[:space:]]+)https?://[^/]+/nacos/;|\1${NACOS_STARTUP_URL};|" "$TEMPLATE" \
+      | sed -E "s|(set[[:space:]]+\\\$nacos_target[[:space:]]+)https?://[^/]+/nacos/;|\1${NACOS_STARTUP_URL};|" \
+      | envsubst '${DASHBOARD_ROOT}'
+  else
+    envsubst '${DASHBOARD_ROOT}' < "$TEMPLATE"
+  fi
   echo "}"
 } > "$RENDERED"
 
-# 2. 启动 reload-server(后台,改 nginx-local.conf + reload)
+# 2. 启动 reload-server(后台,更新运行时配置并 reload)
 nohup bash "$PROJECT_DIR/bin/reload-server.sh" "$PROJECT_DIR" >> "$RELOAD_LOG_FILE" 2>&1 &
 echo $! > "$RELOAD_PID_FILE"
 sleep 0.5

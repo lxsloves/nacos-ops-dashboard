@@ -1,134 +1,67 @@
-# nacos-ops-dashboard
+# Nacos 实例运维看板
 
-本地 Nacos 实例管理面板。单文件 HTML + 自带 nginx,跑在 18080 端口。
-
-## 干什么的
-
-- 浏览本机 Nacos (`127.0.0.1:8848`) 的服务和实例
-- 按 namespace / group / IP / 健康状态 / 上线状态筛选
-- 批量上下线实例
-- 在「MQ 消费管理」查看消费状态，按实例单独或批量暂停、恢复
-- 浏览器里**弹窗配置 Nacos 地址**,自动写入 nginx 并 reload,无需重启
-
-不是 Nacos 官方控制台的替代品,只是平时手动操作实例时省得在原版控制台里翻页面。
-
-## 支持的平台
-
-| OS | 架构 | nginx 来源 |
-| --- | --- | --- |
-| macOS | arm64 (Apple Silicon) | homebrew nginx(已 commit 到 bin/)|
-| macOS | x86_64 (Intel) | homebrew nginx |
-| Linux | x86_64 | apt / yum / dnf / apk nginx |
-| Linux | arm64 / aarch64 | apt / yum nginx |
-| Linux | armv7 | apt / yum nginx |
-| Linux | x86 (32 位) | apt / yum nginx |
-| Linux | Alpine | apk add nginx |
-| FreeBSD / OpenBSD / NetBSD | 通用 | pkg / ports nginx |
-| Windows | x86_64 | nginx.org 官方 nginx/Windows(已 commit 到 bin/)|
-
-**所有平台 nginx 二进制都在 `bin/` 里,clone 后 0 安装**,直接 `./start.sh` 或 `start.bat` 即可。
+集中查看多个 Nacos 2 / 3 环境的 Namespace、服务、实例和 MQ 消费状态。添加环境时，按实际部署填写 `http://host:port/` 或 `http://host:port/nacos/`，两种地址分别请求各自的 API 路径。勾选服务与 IP 后，可以对匹配的实例批量上下线、暂停或恢复消费。服务区可以全选当前 Namespace 的服务，实例列表可以全选当前筛选结果或逐项勾选。
 
 ## 启动
 
-**macOS / Linux / BSD:**
+需要 Node.js 22 或更新版本，无需安装 npm 依赖。
+
+- macOS / Linux 执行 `./start.sh`，停止执行 `./stop.sh`。
+- Windows 运行 `start.bat`，在启动窗口按 Ctrl+C 停止。
+- Docker 服务器部署执行 `./deploy.sh`，停止执行 `docker compose down`。
+
+打开 [本地看板](http://localhost:18080/dashboard/)。首次访问时创建管理员，密码至少 12 个字符。直接运行 Node 时，默认仅在本机可访问。直接以 Node 运行时可以使用 `DASHBOARD_HOST`、`DASHBOARD_PORT` 配置监听地址和端口。如果通过 HTTPS 反向代理提供访问，设置 `DASHBOARD_SECURE_COOKIES=1` 并保留原始 Host。
+
+## Docker 服务器部署
+
+在已安装 Docker Compose 和 `ip` 命令的 Linux 服务器上，进入仓库目录执行：
+
 ```bash
-./start.sh
-# 浏览器打开 http://localhost:18080/dashboard/
-# 第一次打开会弹窗让你设置 Nacos 地址 → 输入 → 自动 reload
-./stop.sh
+./deploy.sh
 ```
 
-**Windows (cmd):**
-```cmd
-start.bat
-:: 浏览器打开 http://localhost:18080/dashboard/
-:: 第一次打开会弹窗让你设置 Nacos 地址 → 输入 → 自动 reload
-stop.bat
+脚本优先选用默认出口的内网 IPv4，必要时从其他内网网卡选取。启动后会打印访问地址。多网卡环境可指定实际用于访问的网卡地址，例如：
+
+```bash
+DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 ```
 
-## 运行时依赖
+账号、环境、授权及已加密保存的连接凭据保存在项目目录的 `dashboard-data/`。首次打开页面创建管理员时，需要读取服务器上的 `dashboard-data/setup-token`。管理员创建成功后初始化码失效。
 
-| 组件 | macOS / Linux / BSD | Windows |
+原版本使用 Docker 命名卷时，已有数据仍在原卷中。切换到目录映射前，需要把原卷里的数据库和凭据密钥一起迁移到新目录。
+
+## 账号与环境授权
+
+1. 管理员登录后，在右上角点击「添加环境」，填写 Nacos 地址、环境类型及 Nacos 认证信息。生产环境为新建环境的默认类型。
+2. 在「角色管理」创建普通账号，然后为该账号设置每个环境的权限。未授权的环境不会出现在普通用户的环境列表中。
+3. 普通用户用自己的看板账号登录。管理员已配置 Nacos 连接时，普通用户可以直接选择获授权的环境。
+
+每个标签页通过 URL 中的 `target` 固定当前环境，刷新后恢复。新标签页没有指定 `target` 时，使用该看板账号在此浏览器上次选择的环境。分享链接不会授予访问权限。管理员可以为环境配置默认 Namespace ID。
+
+| 角色或授权 | 环境范围 | 允许的操作 |
 | --- | --- | --- |
-| bash / cmd | bash(系统自带)| cmd / PowerShell(系统自带)|
-| `envsubst` | gettext 包(`brew install gettext` / `apt install gettext-base`)| PowerShell 替代 |
-| `kill -0` 等 coreutils | 系统自带 | PowerShell `tasklist` 替代 |
-| reload-server | bash + BSD nc(Mac) / GNU nc(Linux)| PowerShell 5+ |
+| 管理员 | 全部 | 管理环境、创建账号、配置授权、读写实例和 MQ |
+| 普通用户 · 无权限 | 无 | 无 |
+| 普通用户 · 只读 | 已授权环境 | 查看服务、实例和 MQ 状态 |
+| 普通用户 · 读写 | 已授权的非生产环境 | 查看、上下线实例、暂停或恢复 MQ 消费 |
+| 普通用户 · 生产环境 | 已授权生产环境 | 只读，服务端拒绝所有实例与 MQ 写入 |
 
-**不需要任何额外安装**。如果某个工具真没装,`start.sh` / `start.bat` 会给出明确报错指引。
+看板密码只保存加盐哈希。环境信息和授权保存在 Git 忽略的 `.dashboard-data/dashboard.json` 或 Docker 部署的 `dashboard-data/dashboard.json`。默认只在服务内存中使用 Nacos 凭据。管理员可以在「连接设置」勾选「在此看板加密保存 Nacos 凭据」，使该环境在重启后仍可连接。密文存入看板数据文件，密钥单独保存为同目录下的 `dashboard.json.key`，仅运行看板的账号可读。迁移时两份文件需要一起保留。未勾选的凭据在重启后需要重新填写。无需认证的环境会保留连接配置。原版保存在浏览器中的环境需要由管理员重新添加并明确标记类型，再按账号授权。
 
-## Nacos 地址配置
+## MQ 路由
 
-单上游部署打开看板时会弹出 Nacos 地址设置。可用 `http(s)://host:port/nacos/`，默认 `http://127.0.0.1:8848/nacos/`。这个模式会修改看板服务器的共享 Nginx 配置。
+需要随部署固定路由时，可把 `mq-routes.deploy.json` 随部署包上传。`./deploy.sh` 会在目标文件不存在时将其复制到 `dashboard-data/mq-routes.json`。应用启动时读取该文件，并按 Nacos 地址、环境类型和 Namespace 匹配。匹配的路由优先于页面保存的值，无需在界面填写。更新现有部署配置文件后重启看板即可生效。
 
-多人或多环境共用看板时，在 `.mq-routes/` 配置允许访问的 Nacos 环境。看板会显示「环境」下拉框。浏览器记住默认选择，地址栏中的 `target` 固定当前标签页，登录状态按环境保存。
+连接环境并选中 Namespace 后，管理员可以在「诊断信息」点击「设置当前 Namespace 的 MQ Gateway」。点击「测试连接」会从看板容器读取并验证当前 Namespace 的 MQ 实例列表，测试不会改动已保存的路由。旧版 Nginx 配置可直接复用同一环境、同一 Namespace 对应的 `proxy_pass` 地址。也可以在「连接设置」中批量填写 Namespace 到 MQ Gateway 的 JSON 对象，例如：
 
-```nginx
-location = /__admin__/api/nacos-profiles {
-    default_type application/json;
-    return 200 '{"profiles":[{"id":"qa","label":"测试","url":"http://nacos.example.test:8848/nacos/","namespace":"public"}]}';
-}
-location ^~ /nacos-targets/qa/ {
-    proxy_pass http://nacos.example.test:8848/nacos/;
-    proxy_set_header Host $proxy_host;
-    proxy_hide_header X-Nacos-Upstream;
-    add_header X-Nacos-Upstream $proxy_host always;
-}
-location = /__admin__/api/nacos-url {
-    return 405;
+```json
+{
+  "dev": "http://gateway:10403/ops/mq/"
 }
 ```
 
-为每个环境配置一条固定代理。只对本机开放的环境需要同时限制列表和代理入口。环境的 `namespace` 用于默认选择，MQ 仍按实际 Nacos 上游和命名空间匹配。
+如果 MQ 由同一个 Nacos 端口转发，路由可写为相对路径，例如 `{"tools-pre":"/tools-pre/"}`。看板以当前环境的 Nacos 主机和端口为准，从根路径拼接为 `/tools-pre/instances`，不继承 `/nacos/` 前缀。完整 Gateway URL 仍可独立配置。Gateway 地址须能从看板服务访问。配置保存在对应环境，普通用户对 MQ 的读写权限与该环境一致。原有 `.mq-routes/` 中的 Nginx 路由可以按上面的格式重新录入。使用 Docker 宿主机转发 Nacos 时，可设置 `NACOS_FORWARD_FROM` 和 `NACOS_FORWARD_TO` 为原始和转发后的 `host:port`。
 
-## MQ 消费管理
+## 本地测试
 
-看板连接时自动区分 Nacos 2 和 3。Docker 建立独立看板时，可用 `NACOS_STARTUP_URL` 指定默认 Nacos 地址，格式为 `http(s)://host:port/nacos/`。地址须从容器可达。首次打开看板会带出该地址，账号仍由操作者输入。
-
-在 Dashboard 的实例列表查看 MQ 消费状态，可按服务、MQ 版本和消费状态筛选。MQ 数据按命名空间、分组、服务、集群及 IP 和端口匹配到 Nacos 实例行，覆盖 AI 异步轮询、画布重拍拼接、积分及返佣/存储扩容。暂停后等到该行显示「已暂停」，再进行实例下线或发布。
-
-看板按实例列表所用的 Nacos 上游地址和 Namespace 选择 MQ Gateway。每个要管理的环境在 `.mq-routes/` 放一个 Nginx 配置，路径为 `/mq-api/<Nacos 上游 host:port>/<Namespace>/`，转到该环境已开放 MQ 运维的 Gateway。Nacos 经宿主机转发时，以 Nacos 接口响应的 `X-Nacos-Upstream` 为准。当前环境未配路由时，诊断区会提示原因。
-
-例如，将本机 Nacos 的 `tools-local` 命名空间接到本机 Gateway，可创建 `.mq-routes/local.conf`：
-
-```nginx
-location ^~ /mq-api/127.0.0.1:8848/tools-local/ {
-    proxy_pass http://127.0.0.1:10403/ops/mq/;
-    proxy_set_header Cookie "";
-    proxy_connect_timeout 3s;
-    proxy_read_timeout 30s;
-    proxy_next_upstream off;
-}
-```
-
-Docker 会只读挂载这个目录。Gateway 地址须从容器可达，例如通过宿主机已建立的私有转发。MQ 请求无需填写后台登录令牌，Nacos 登录继续用于加载实例列表和管理实例上下线。
-
-Gateway 通过内网直连三个消费者的 MQ 运维接口。先更新 Gateway，确认常规路由已隔离消费者内部接口，再更新消费者。修改 Dashboard 代理后，用现有启动方式重新加载配置。
-
-## 升级 nginx
-
-仓库维护者跑 `bin/install-nginx.sh`(macOS/Linux)或 `install-nginx.bat`(Windows),从 nginx.org 下载最新版替换 `bin/nginx-<os>-<arch>`,然后 commit。
-
-## 端口冲突
-
-默认 18080,要换就改 `nginx-local.conf` 第 2 行 `listen`,然后重启。
-
-## 已知限制:Docker Desktop for Mac 访问不到内网 Nacos
-
-如果你在 Mac 上用 `docker compose up -d` 跑,dashboard 反代到 **Mac 主机的内网 Nacos** 会失败(返回 504/502)。
-
-**根因**:Docker Desktop 的 Docker 引擎是跑在一个 Linux 虚机里的(QEMU/HyperKit),这个 VM 跟 Mac 主机的网络栈是隔开的,容器无论走 bridge 还是 host 模式都到不了 Mac 的内网段(比如 `172.x` / `10.x` / `192.168.x` 等)。
-
-**绕法**:
-- **本机用 `./start.sh` 启动**(最简单),不走 Docker,直接走 Mac 自己的网络栈,内网/公网都通
-- **Nacos 换成公网地址**,容器反代到公网 Nacos 是通的
-- **在 Linux 机器上跑 Docker**(物理机/VM/云),没这限制
-
-普通 Linux 上跑 Docker 没这个问题。
-
-## 安全
-
-- 仅监听本机 (`allow 127.0.0.1`, `deny all`)
-- 管理接口 `/__admin__/` 只允许 127.0.0.1 访问,前端弹窗走它
-- 凭据走浏览器 `sessionStorage`,**关闭浏览器标签页就清掉**
-- 不要把 `nginx-local.conf` 部署到公网或者去掉访问限制
+运行 `node --test test/server.test.js`。测试使用临时数据目录以及本机模拟的 Nacos 和 MQ 接口。

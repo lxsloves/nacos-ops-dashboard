@@ -23,3 +23,9 @@ install-nginx.bat
 
 # 项目文档(在 GitHub 看就行,不进镜像)
 README.md
+
+.dashboard-data/
+
+dashboard-data/
+
+mq-routes.deploy.json

@@ -1,17 +1,8 @@
-FROM nginx:alpine
-
-# 装 bash(脚本需要)和 gettext(envsubst 需要)
-# alpine 的 nginx 默认 listen 80,我们用 18080
-RUN apk add --no-cache bash gettext
-
-# 容器内工作目录
+FROM node:22-alpine
 WORKDIR /app
-
-# 复制项目文件(.dockerignore 排除了 .git、运行产物、Mac/Win 脚本等)
-COPY . /app/
-
-# 启动入口
-RUN chmod +x /app/docker-start.sh
+COPY --chown=node:node server.js index.html mq.js ./
+RUN mkdir -p /data && chown node:node /data
+USER node
+ENV DASHBOARD_HOST=0.0.0.0 DASHBOARD_DATA_FILE=/data/dashboard.json
 EXPOSE 18080
-
-ENTRYPOINT ["/app/docker-start.sh"]
+ENTRYPOINT ["node", "/app/server.js"]
