@@ -1,5 +1,6 @@
 # nginx 渲染产物
 .nginx.rendered.conf
+.nginx-runtime/
 .nginx.pid
 .nginx.log
 
@@ -14,3 +15,12 @@
 *.swp
 
 # nginx 二进制(三个平台的 nginx 在 bin/,跨平台分发需要 commit 进 git,不在 gitignore 里)
+
+# 看板账号和授权数据
+.dashboard-data/
+
+/dashboard-data/
+
+/mq-routes.deploy.json
+
+/nacos-ops-dashboard-deploy*.tar.gz

@@ -12,7 +12,6 @@ param(
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$script:NginxConf = Join-Path $ProjectDir "nginx-local.conf"
 $script:NginxRendered = Join-Path $ProjectDir ".nginx.rendered.conf"
 $script:LogFile = Join-Path $ProjectDir ".reload-server.log"
 $script:PidFile = Join-Path $ProjectDir ".reload-server.pid"
@@ -42,42 +41,19 @@ function Write-Log {
 }
 
 function Get-NacosUrl {
-    if (-not (Test-Path $script:NginxConf)) { return $null }
-    $content = Get-Content $script:NginxConf -Raw -Encoding UTF8
-    if ($content -match 'proxy_pass\s+https?://([^/]+)/nacos/;') {
-        return "http://$($Matches[1])/nacos/"
+    if (-not (Test-Path $script:NginxRendered)) { return $null }
+    $content = Get-Content $script:NginxRendered -Raw -Encoding UTF8
+    if ($content -match 'proxy_pass\s+(https?://[^/]+/nacos/);') {
+        return $Matches[1]
     }
     return $null
 }
 
 function Set-NacosUrl {
-    param([string]$Host)
-    $content = Get-Content $script:NginxConf -Raw -Encoding UTF8
-    $newContent = [regex]::Replace($content, '(proxy_pass\s+https?://)[^/]+(/nacos/;)', "`$1$Host`$2")
-    Set-Content -Path $script:NginxConf -Value $newContent -Encoding UTF8 -NoNewline
-}
-
-function Render-NginxConf {
-    # PowerShell 渲染 nginx 配置模板(替代 bash 的 envsubst)
-    $pidFileFwd = (Join-Path $ProjectDir ".nginx.pid").Replace("\", "/")
-    $logFileFwd = (Join-Path $ProjectDir ".nginx.log").Replace("\", "/")
-    $dashRoot = $ProjectDir.Replace("\", "/").TrimEnd("/")
-
-    $template = Get-Content $script:NginxConf -Raw -Encoding UTF8
-    $rendered = $template -replace '\$\{DASHBOARD_ROOT\}', $dashRoot
-
-    $wrapper = @"
-worker_processes 1;
-pid $pidFileFwd;
-error_log $logFileFwd warn;
-events { worker_connections 256; }
-http {
-  default_type application/octet-stream;
-  access_log off;
-  sendfile on;
-$rendered}
-"@
-    Set-Content -Path $script:NginxRendered -Value $wrapper -Encoding UTF8 -NoNewline
+    param([string]$TargetUrl)
+    $content = Get-Content $script:NginxRendered -Raw -Encoding UTF8
+    $newContent = [regex]::Replace($content, '(proxy_pass\s+|set\s+\$nacos_target\s+)https?://[^/]+/nacos/;', "`$1$TargetUrl;")
+    Set-Content -Path $script:NginxRendered -Value $newContent -Encoding UTF8 -NoNewline
 }
 
 function Invoke-NginxReload {
@@ -166,23 +142,28 @@ try {
 
                 $url = if ($data.url) { $data.url.Trim() } else { "" }
 
-                if ($url -notmatch '^https?://([^/\s]+)/nacos/?$') {
+                if ($url -notmatch '^https?://((?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::[0-9]{1,5})?)/nacos/?$') {
                     Send-JsonResponse -Context $context -Data @{ ok = $false; error = "格式应为 http://host:port/nacos/(或 https://)" } -Status 400
                     continue
                 }
 
-                $host = $Matches[1]
+                $upstreamHost = $Matches[1]
+                $targetUrl = $url.TrimEnd('/') + '/'
+                $previousTarget = Get-NacosUrl
                 try {
-                    Set-NacosUrl -Host $host
-                    Render-NginxConf
+                    Set-NacosUrl -TargetUrl $targetUrl
                     $reloadResult = Invoke-NginxReload
                     if (-not $reloadResult.ok) {
-                        Send-JsonResponse -Context $context -Data @{ ok = $false; error = $reloadResult.error } -Status 500
+                        throw $reloadResult.error
                     } else {
-                        Send-JsonResponse -Context $context -Data @{ ok = $true; url = $url; host = $host }
+                        Send-JsonResponse -Context $context -Data @{ ok = $true; url = $targetUrl; host = $upstreamHost; target = $targetUrl }
                     }
                 } catch {
-                    Send-JsonResponse -Context $context -Data @{ ok = $false; error = "写入失败:$_" } -Status 500
+                    $errorMessage = $_.Exception.Message
+                    if ($previousTarget) {
+                        Set-NacosUrl -TargetUrl $previousTarget
+                    }
+                    Send-JsonResponse -Context $context -Data @{ ok = $false; error = $errorMessage } -Status 500
                 }
             } else {
                 $context.Response.StatusCode = 404
