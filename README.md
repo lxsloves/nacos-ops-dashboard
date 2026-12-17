@@ -77,6 +77,42 @@ DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 
 如果 MQ 由同一个 Nacos 端口转发，路由可写为相对路径，例如 `{"tools-pre":"/tools-pre/"}`。看板以当前环境的 Nacos 主机和端口为准，从根路径拼接为 `/tools-pre/instances`，不继承 `/nacos/` 前缀。完整 Gateway URL 仍可独立配置。Gateway 地址须能从看板服务访问。配置保存在对应环境，普通用户对 MQ 的读写权限与该环境一致。原有 `.mq-routes/` 中的 Nginx 路由可以按上面的格式重新录入。使用 Docker 宿主机转发 Nacos 时，可设置 `NACOS_FORWARD_FROM` 和 `NACOS_FORWARD_TO` 为原始和转发后的 `host:port`。
 
+## 灵境 Agent 单台排空
+
+### 接入
+
+使用标准 MQ Gateway 路由的环境无需新增配置或密钥。Gateway 和 Agent 更新到支持排空的版本后，登录看板，选择对应环境和 Namespace，刷新实例。在 `yueyi-agent` HTTP 实例的「附加信息」查看状态和计数，在同一行操作。Dubbo 实例不提供接单控制。
+
+看板按当前环境和 Namespace 选择已有的 MQ Gateway 路由，部署侧路由优先。相对路径沿用 Nacos 主机转发。看板保留协议、主机、端口和代理前缀，只将路径末尾的 `/ops/mq/` 替换为 `/ops/agent/`。
+
+| 已有 MQ 路由 | Agent 状态查询路径 |
+| --- | --- |
+| `/ops/mq/` | `/ops/agent/instances` |
+| `/prod-api/ops/mq/` | `/prod-api/ops/agent/instances` |
+| `/tools-pre/` 等自定义别名 | 无法推导，页面提示不支持，原 MQ 功能不变 |
+
+- `GET /ops/agent/instances` 获取实例状态。看板核对 Namespace，并将返回的分组和 Nacos 实例分组比对。
+- `POST /ops/agent/instances/action` 停止或恢复单个进程接单。看板在提交前和回读时都核对注册标识、版本、进程 UUID 和分组。
+
+本地联调可用隔离的测试 Nacos 和标准路由 `http://gateway:10403/ops/mq/`。若 MQ 可用但 Agent 返回 404，请检查 Gateway 版本和反向代理是否也转发 `/ops/agent/`。Agent 操作不会发出 MQ 消费控制请求。
+
+有环境读取权限即可查看状态。**生产环境和 `tools-pre` 的 Agent 操作仅限看板管理员**，即使该环境在看板中标记为非生产也适用。其他非生产环境沿用读写授权。原有 Nacos 上下线和 MQ 消费操作的权限不变。看板在当前标签页保留操作记录，服务端日志记录账号 ID、目标、动作及核验结果。Gateway 接口不验证看板账号，部署时应限制上游运维接口的直接访问。
+
+### 排空和恢复
+
+- 点击「排空并停止接单」并确认单台目标。看板对在线实例执行一次 Nacos 下线，每 3 秒核对一次注册信息和进程，最多等待 10 分钟。整轮 `accepted` 包含排队、执行和收尾，不能仅凭 `queued` 或 `active` 清零判断完成。
+- 确认同一注册实例、版本和进程仍健康就绪，Nacos 已下线、进程报告 `DOWN`、路由版本一致且三项计数全为零，才发出 `SEAL`。回读仍满足这些条件且 `sealed=true` 才显示「已停止接单」。
+- 等待时可以中止。超时、换进程、冲突、撤权或回读失败时，刷新并重新核对实际状态。已经提交的请求可能已经生效，看板不会重试写操作或自动上线。
+- 「恢复接单」仅发送 `RESUME` 并回读同一进程的 `sealed=false`。需要重新引流时，再使用现有的「上线」按钮。
+
 ## 本地测试
 
-运行 `node --test test/server.test.js`。测试使用临时数据目录以及本机模拟的 Nacos 和 MQ 接口。
+运行 `node --test` 验证授权、MQ 路由复用、单台操作和回读。测试使用临时数据目录和本机模拟的 Nacos、MQ 与 Agent Gateway。
+
+已安装 Chrome 且 Node 可加载 Playwright 时，运行 `node --test e2e/agent.browser.js` 验证完整点击流程。也可临时安装测试依赖，运行时无需真实服务或密钥。
+
+```bash
+deps=$(mktemp -d)
+npm install --prefix "$deps" playwright
+NODE_PATH="$deps/node_modules" node --test e2e/agent.browser.js
+```

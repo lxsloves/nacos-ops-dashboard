@@ -577,6 +577,10 @@
     #confirm ul { max-height: 45vh; overflow: auto; }
     #confirm .actions { justify-content: flex-end; }
     .mq-status small { display: block; margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
+    [data-agent-status] { margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    #agent-notice { display: block; margin: 0 0 8px; overflow-wrap: anywhere; }
+    #agent-notice:empty { display: none; }
+    #agent-cancel { margin-bottom: 8px; }
     .batch-actions, .row-actions { flex-wrap: wrap; }
 
     .header { padding: 8px 4px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
@@ -780,6 +784,8 @@
             <h2 class="section-title" id="instance-list-title">实例列表</h2>
             <span class="usage-note" id="instance-mq-scope"></span>
           </header>
+          <div id="agent-notice" role="status"></div>
+          <button id="agent-cancel" type="button" hidden>中止等待（不会自动上线）</button>
           <div class="table-panel"></div>
         </section>
       </div>
@@ -847,6 +853,7 @@
   </form>
 </dialog>
   <script src="/dashboard/mq.js"></script>
+  <script src="/dashboard/agent-ui.js"></script>
   <script>
     const NACOS_PROXY_BASE_URL = "/nacos";
 
@@ -1142,6 +1149,8 @@
         ip,
         port,
         clusterName,
+        instanceId: host.instanceId,
+        registrationKnown: typeof host.healthy === "boolean" && typeof host.enabled === "boolean",
         healthy: host.healthy !== false,
         enabled: host.enabled !== false,
         weight: Number(host.weight ?? 1),
@@ -1361,6 +1370,7 @@
       const tableRows = rows.map((item) => {
         const metadata = JSON.stringify(item.metadata || {});
         const consumer = mq.match(item);
+        const agent = agentRollout.view(item, busy);
         const rowClass = !item.healthy ? "is-risk" : (!item.enabled ? "is-offline" : "");
         return `
           <tr class="${rowClass}">
@@ -1378,7 +1388,7 @@
             <td data-label="健康"><span class="status ${item.healthy ? "good" : "bad"}">${item.healthy ? "健康" : "异常"}</span></td>
             <td data-label="上线"><span class="status ${item.enabled ? "good" : "warn"}">${item.enabled ? "上线" : "下线"}</span></td>
             <td data-label="权重">${escapeHtml(item.weight)}</td>
-            <td class="metadata" data-label="附加信息" title="${escapeHtml(metadata)}">${renderMetadata(item.metadata)}</td>
+            <td class="metadata" data-label="附加信息" title="${escapeHtml(metadata)}">${renderMetadata(item.metadata)}${agent.info || ""}</td>
             <td class="mq-status" data-label="MQ 消费">${mq.renderInfo(consumer)}</td>
             <td class="instance-actions" data-label="操作">
               <div class="row-actions">
@@ -1386,6 +1396,7 @@
                   ? `<button class="danger" data-action="single-disable" data-key="${escapeHtml(item.key)}" ${busy ? "disabled" : ""}>下线</button>`
                   : `<button class="success" data-action="single-enable" data-key="${escapeHtml(item.key)}" ${busy ? "disabled" : ""}>上线</button>`}
                 ${writable ? mq.renderActions(consumer, item.key) : ""}
+                ${agent.action || ""}
               </div>
             </td>
           </tr>
@@ -1399,7 +1410,7 @@
       ` : activeEnvironmentId ? '<span class="permission-label">只读环境</span>' : "";
       document.getElementById("instance-mq-scope").textContent = mq.statusText();
       selectors.table.innerHTML = `
-        ${state.loading ? `<div class="loading-overlay">正在处理,请稍候…</div>` : ""}
+        ${state.loading && !agentRollout.isOperating() ? `<div class="loading-overlay">正在处理,请稍候…</div>` : ""}
         <div class="batch-bar">
           <label class="selection-control">
             <input type="checkbox" data-select-all-instances
@@ -1500,7 +1511,7 @@
           ...filters,
           pageSize: 500,
           pageNo
-        }, { nacosScope });
+        }, { nacosScope, signal: nacosScope.signal });
         const pageInstances = getCatalogInstances(data);
         count = getCatalogCount(data, pageInstances.length);
         instances.push(...pageInstances.map((host) => normalizeInstance(serviceName, host, groupName)));
@@ -1510,6 +1521,7 @@
     }
 
     async function loadNamespaceInstances() {
+      agentRollout.reset();
       const nacosScope = { namespace: state.namespaceId };
       const services = await loadServices(nacosScope);
       const batches = await Promise.all(services.map((service) => loadInstancesForService(service, nacosScope)));
@@ -1520,6 +1532,7 @@
       state.instancesNacosUpstream = nacosScope.upstream;
       state.connected = true;
       confirmNacosOperations(state.instancesNamespace);
+      agentRollout.refresh();
       return services.length;
     }
 
@@ -1589,10 +1602,11 @@
       state.selectedInstanceKeys = null;
       state.instancesNamespace = null;
       state.instancesNacosUpstream = null;
+      agentRollout.reset();
       mq.reset();
     }
 
-    async function updateInstanceEnabled(instance, enabled) {
+    async function updateInstanceEnabled(instance, enabled, nacosScope) {
       const params = {
         namespaceId: state.namespaceId,
         groupName: instance.groupName || "DEFAULT_GROUP",
@@ -1602,10 +1616,8 @@
         clusterName: instance.clusterName,
         enabled
       };
-      if (state.nacosV3) {
-        return requestJson("/v3/admin/ns/instance/partial", params, { method: "PUT" });
-      }
-      return requestJson("/v1/ns/instance", params, { method: "PUT" });
+      const path = state.nacosV3 ? "/v3/admin/ns/instance/partial" : "/v1/ns/instance";
+      return requestJson(path, params, { method: "PUT", nacosScope, signal: nacosScope?.signal });
     }
 
     async function runBatch(enabled, explicitKeys) {
@@ -1750,6 +1762,9 @@
           ? getFilteredInstances().filter((item) => item.key === target.dataset.key)
           : getBatchTargets();
         mq.confirmAction(operation, mq.eligibleTargets(operation, rows.map(mq.match)));
+      }
+      if (action === "agent-drain" || action === "agent-resume") {
+        await agentRollout.run(action, target.dataset.key);
       }
       if (action === "batch-enable") {
         await runBatch(true);
@@ -2194,6 +2209,8 @@
         mqSettingsDialog.close();
         if (activeEnvironmentId === id && state.instancesNamespace === namespace) {
           mq.reset();
+          agentRollout.reset();
+          agentRollout.refresh();
           await mq.refresh();
         }
       } catch (error) {

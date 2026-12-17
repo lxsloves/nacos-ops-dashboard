@@ -5,6 +5,7 @@ const { createCipheriv, createDecipheriv, randomBytes, randomUUID, scrypt, timin
 const { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join, resolve } = require("node:path");
 const { promisify } = require("node:util");
+const { createAgentRollout } = require("./agent-rollout");
 
 const deriveKey = promisify(scrypt);
 const sessionLifetime = 8 * 60 * 60 * 1000;
@@ -22,6 +23,7 @@ const consoleReadPaths = new Map([
 const writePaths = new Set(["/v3/admin/ns/instance/partial", "/v1/ns/instance"]);
 const assets = new Map([
   ["/dashboard/", ["index.html", "text/html"]],
+  ["/dashboard/agent-ui.js", ["agent-ui.js", "text/javascript"]],
   ["/dashboard/mq.js", ["mq.js", "text/javascript"]]
 ]);
 
@@ -181,11 +183,21 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
   }
 
   const managedMqRoutes = loadManagedMqRoutes(join(dirname(dataFile), "mq-routes.json"));
+  const agent = createAgentRollout(requestAgent);
 
   function deploymentMqRoutes(environment) {
     return Object.fromEntries(managedMqRoutes
       .filter((route) => route.nacosUrl === environment.url && route.production === environment.production)
       .map(({ namespace, base }) => [namespace, base]));
+  }
+
+  function mqRoutesFor(environment) {
+    return { ...environment.mqRoutes, ...deploymentMqRoutes(environment) };
+  }
+
+  function canWriteAgent(user, environment, namespace) {
+    return effectivePermission(user, environment) === "write" &&
+      (namespace !== "tools-pre" || user.role === "admin");
   }
 
   const sessions = new Map();
@@ -252,7 +264,15 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
 
   function environmentView(user, environment) {
     const { id, name, production, url, mqRoutes } = environment;
-    const view = { id, name, production, defaultNamespace: environment.defaultNamespace || "", permission: effectivePermission(user, environment), configured: environment.noAuth === true || credentials.has(id) };
+    const routes = mqRoutesFor(environment);
+    const agentNamespaces = Object.keys(routes);
+    const view = {
+      id, name, production, defaultNamespace: environment.defaultNamespace || "",
+      permission: effectivePermission(user, environment), configured: environment.noAuth === true || credentials.has(id),
+      agentNamespaces,
+      agentWriteNamespaces: agentNamespaces.filter((namespace) => canWriteAgent(user, environment, namespace) &&
+        supportsAgent(mqEndpoint(environment, routes[namespace], "")))
+    };
     if (user.role !== "admin") return view;
     return {
       ...view, url, mqRoutes, managedMqNamespaces: Object.keys(deploymentMqRoutes(environment)),
@@ -349,6 +369,27 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       if (error.name === "TimeoutError") fail(504, "连接 MQ Gateway 超时，请检查看板容器到上游的网络");
       fail(502, "无法连接 MQ Gateway，请检查地址、端口或上游重定向");
     }
+  }
+
+  function routedMqEndpoint(environment, namespace, action) {
+    const routes = mqRoutesFor(environment);
+    if (!Object.hasOwn(routes, namespace) || !routes[namespace]) {
+      fail(404, `当前环境的 Namespace「${namespace}」未配置 MQ Gateway`, "MQ_ROUTE_MISSING");
+    }
+    return mqEndpoint(environment, routes[namespace], action);
+  }
+
+  function supportsAgent(base) {
+    return base.pathname.endsWith("/ops/mq/");
+  }
+
+  function requestAgent(environment, namespace, action, options) {
+    const base = routedMqEndpoint(environment, namespace, "");
+    if (!supportsAgent(base)) {
+      fail(422, "当前 MQ 路由不支持推导 Agent 地址，请使用以 /ops/mq/ 结尾的 Gateway 路由", "AGENT_ROUTE_UNSUPPORTED");
+    }
+    base.pathname = base.pathname.replace(/\/ops\/mq\/$/, "/ops/agent/");
+    return fetchMq(new URL(action, base), options);
   }
 
   function authorizedEnvironment(request, user) {
@@ -458,11 +499,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       const write = action === "instances/action";
       if (method !== (write ? "POST" : "GET")) fail(405, "请求方法不受支持");
       if (write && permission !== "write") fail(403, "当前环境为只读");
-      const deploymentRoutes = deploymentMqRoutes(environment);
-      const base = Object.hasOwn(deploymentRoutes, namespace) ? deploymentRoutes[namespace]
-        : Object.hasOwn(environment.mqRoutes, namespace) && environment.mqRoutes[namespace];
-      if (!base) fail(404, `当前环境的 Namespace「${namespace}」未配置 MQ Gateway`, "MQ_ROUTE_MISSING");
-      target = mqEndpoint(environment, base, action);
+      target = routedMqEndpoint(environment, namespace, action);
       if (write) {
         const data = await body(request);
         if (data.namespace !== namespace || !["PAUSE", "RESUME"].includes(data.action)) fail(400, "无效的 MQ 操作范围");
@@ -748,6 +785,38 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       if (path.startsWith("/api/admin/")) {
         if (user.role !== "admin") fail(403, "需要管理员权限");
         return await admin(request, response, url);
+      }
+      const rollout = /^\/agent-api\/([\w.-]+)\/instances(\/action)?$/.exec(path);
+      if (rollout) {
+        const write = Boolean(rollout[2]);
+        // The browser polls during a drain. Stop that workflow on a downgrade to read-only.
+        const requireWrite = write || request.headers["x-dashboard-require-write"] === "1";
+        if (method !== (write ? "POST" : "GET")) fail(405, "请求方法不受支持");
+        if (url.search || (!write && (request.headers["transfer-encoding"] || Number(request.headers["content-length"])))) {
+          fail(400, "Agent 接口不接受查询参数或 GET 请求体");
+        }
+        if (expectedAccount !== user.id) fail(401, "请刷新看板并确认当前账号");
+        const site = request.headers["sec-fetch-site"];
+        const scheme = secureCookies || request.socket.encrypted ? "https" : "http";
+        if ((site && site !== "same-origin") || ((origin || write) && origin !== `${scheme}://${request.headers.host}`)) {
+          fail(403, "Agent 仅接受看板同源请求");
+        }
+        if (write && !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
+          fail(415, "请使用 JSON 提交 Agent 操作");
+        }
+        const environment = authorizedEnvironment(request, user);
+        function authorize() {
+          if (response.destroyed) fail(499, "看板请求已断开");
+          if (sessions.get(token) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
+          const current = database.users.find((item) => item.id === user.id);
+          if (!current || !database.environments.includes(environment) ||
+              !(requireWrite ? canWriteAgent(current, environment, rollout[1]) : effectivePermission(current, environment))) {
+            fail(403, "当前环境的 Agent 权限不足或已变化");
+          }
+        }
+        authorize();
+        const command = write ? await body(request) : undefined;
+        return json(response, 200, await agent.run(environment, rollout[1], user.id, authorize, command));
       }
       if (path.startsWith("/nacos/") || path.startsWith("/mq-api/")) {
         return await proxy(request, response, user, url);
