@@ -572,8 +572,10 @@
     .environment-list span { min-width: 0; overflow-wrap: anywhere; }
     .environment-list small { display: block; color: var(--muted); }
     .manager-actions { display: flex; justify-content: flex-end; }
-    #confirm { width: min(620px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 8px; }
-    #confirm::backdrop { background: #18243570; }
+    #confirm, #agent-confirm { width: min(620px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 8px; }
+    #confirm::backdrop, #agent-confirm::backdrop { background: #18243570; }
+    #agent-confirm { color: var(--text); overflow-wrap: anywhere; }
+    #agent-confirm-target { padding: 10px; background: var(--bg); border-radius: 6px; }
     #confirm ul { max-height: 45vh; overflow: auto; }
     #confirm .actions { justify-content: flex-end; }
     .mq-status small { display: block; margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
@@ -849,6 +851,18 @@
     <div class="actions">
       <button value="cancel" autofocus>取消</button>
       <button id="confirm-action" value="apply"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="agent-confirm" aria-labelledby="agent-confirm-title" aria-describedby="agent-confirm-scope agent-confirm-target agent-confirm-detail">
+  <form method="dialog">
+    <h2 id="agent-confirm-title"></h2>
+    <p id="agent-confirm-scope"></p>
+    <p id="agent-confirm-target"></p>
+    <p id="agent-confirm-detail"></p>
+    <div class="modal-actions">
+      <button value="cancel" autofocus>取消</button>
+      <button id="agent-confirm-action" value="apply"></button>
     </div>
   </form>
 </dialog>

@@ -4,6 +4,8 @@ const agentRollout = (() => {
   const service = 'yueyi-agent';
   const notice = document.getElementById('agent-notice');
   const cancel = document.getElementById('agent-cancel');
+  const dialog = document.getElementById('agent-confirm');
+  let confirming = false;
   let scope;
   let operation;
 
@@ -16,6 +18,7 @@ const agentRollout = (() => {
   }
 
   function reset() {
+    if (dialog?.open) dialog.close('cancel');
     scope?.controller.abort();
     scope = undefined;
     if (operation) state.loading = false;
@@ -220,9 +223,27 @@ const agentRollout = (() => {
     }
   }
 
+  function confirmAction(ctx, label, target, detail, seal) {
+    if (!dialog) throw new Error('缺少 Agent 确认框，请重新加载看板页面');
+    document.getElementById('agent-confirm-title').textContent = '确认' + label + '？';
+    document.getElementById('agent-confirm-scope').textContent = environments.get(ctx.environment).name + ' · ' + ctx.namespace;
+    document.getElementById('agent-confirm-target').textContent = target;
+    document.getElementById('agent-confirm-detail').textContent = detail;
+    const apply = document.getElementById('agent-confirm-action');
+    apply.textContent = '确认' + label;
+    apply.className = seal ? 'danger' : 'success';
+    // Esc closes a dialog without changing its previous return value.
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'apply'), { once: true });
+    });
+  }
+
   async function run(action, key) {
     const ctx = scope;
-    if (!current(ctx) || !ctx.snapshot || !writable() || state.loading || mq.isOperating() || switchingEnvironment) return;
+    if (confirming || operation || !current(ctx) || !ctx.snapshot || !writable() ||
+        state.loading || mq.isOperating() || switchingEnvironment) return;
     const targets = state.instances.filter(item => item.serviceName === service && item.key === key);
     if (targets.length !== 1 || !['agent-drain', 'agent-resume'].includes(action)) return;
     const instance = targets[0];
@@ -238,7 +259,19 @@ const agentRollout = (() => {
       };
       const target = `${service} · ${instance.ip}:${instance.port} · ${instance.groupName} / ${instance.clusterName} · ${row.version} · 进程 ${pinned.processId}`;
       const detail = seal ? '将对单台实例下线并等待排空，最多等待 10 分钟。中止后不会自动上线。' : '仅恢复进程接单，不会自动上线。';
-      if (!window.confirm(`确认${label}？\n${environments.get(ctx.environment).name} · ${ctx.namespace}\n${target}\n${detail}`)) return;
+      confirming = true;
+      try {
+        if (!await confirmAction(ctx, label, target, detail, seal)) return;
+      } finally {
+        confirming = false;
+      }
+      if (!current(ctx)) return;
+      const selected = state.instances.filter(item => item.key === key);
+      if (!writable() || state.loading || mq.isOperating() || switchingEnvironment ||
+          selected.length !== 1 || selected[0] !== instance) {
+        throw new Error('确认期间权限、操作状态或目标实例已变化');
+      }
+      match(instance, ctx.snapshot, pinned);
       item = beginOperation(label, 'agent', seal, [{ key, label: target }], instance.groupName).items[0];
       operation = { key, label, deadline: seal ? Date.now() + 600000 : null };
       state.loading = true;

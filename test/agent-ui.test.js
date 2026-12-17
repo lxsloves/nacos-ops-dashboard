@@ -27,9 +27,18 @@ async function fixture({ nacosId = compact, gatewayId = full, cluster = "DEFAULT
       accepted: 0, queued: 0, active: 0, sealed: false }
   };
   const calls = [];
+  const dialog = new EventTarget();
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = (value) => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    if (value !== undefined) dialog.returnValue = value;
+    queueMicrotask(() => dialog.dispatchEvent(new Event("close")));
+  };
   const ctx = {
-    AbortController, AbortSignal, document: { getElementById: () => ({ addEventListener() {} }) },
-    window: { confirm: () => true }, account: { id: "admin", role: "admin" }, activeEnvironmentId: "demo",
+    AbortController, AbortSignal,
+    document: { getElementById: id => id === "agent-confirm" ? dialog : { addEventListener() {} } },
+    account: { id: "admin", role: "admin" }, activeEnvironmentId: "demo",
     environments: new Map([["demo", { name: "demo", agentNamespaces: [namespace], agentWriteNamespaces: [namespace] }]]),
     state: { connected: true, instancesNamespace: namespace, instances: [instance], namespaceId: namespace,
       instancesNacosUpstream: "mock", connectionRevision: 1 },
@@ -49,8 +58,36 @@ async function fixture({ nacosId = compact, gatewayId = full, cluster = "DEFAULT
   };
   const ui = runInNewContext(script + "\nagentRollout", ctx);
   await ui.refresh();
-  return { row, calls, view: () => ui.view(instance, false), run: action => ui.run(action, instance.key) };
+  function run(action, beforeConfirm) {
+    const task = ui.run(action, instance.key);
+    beforeConfirm?.(ctx, ui, dialog);
+    dialog.close("apply");
+    return task;
+  }
+  return { row, calls, view: () => ui.view(instance, false), run };
 }
+
+test("Agent aborts stale confirmations before starting an operation", async () => {
+  for (const change of [
+    ctx => { ctx.account.id = "other"; },
+    ctx => { ctx.state.connectionRevision++; },
+    ctx => { ctx.canWriteEnvironment = () => false; },
+    ctx => { ctx.state.instances = [{ ...ctx.state.instances[0] }]; },
+    ctx => { ctx.state.instances.push(ctx.state.instances[0]); },
+    ctx => { ctx.state.loading = true; },
+    (_, ui, dialog) => { ui.reset(); assert.equal(dialog.open, false); }
+  ]) {
+    const { run, calls } = await fixture();
+    let started = false;
+    await run("agent-drain", (ctx, ui, dialog) => {
+      assert.equal(dialog.open, true);
+      ctx.beginOperation = () => { started = true; return { items: [{}] }; };
+      change(ctx, ui, dialog);
+    });
+    assert.equal(started, false);
+    assert.deepEqual(calls, []);
+  }
+});
 
 test("Agent accepts only the equivalent default cluster spelling and sends the unchanged Gateway ID", async () => {
   for (const [nacosId, gatewayId] of [[compact, full], [full, full], [full, compact]]) {
