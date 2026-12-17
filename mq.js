@@ -24,10 +24,10 @@ const mq = (() => {
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET',
       body: body ? JSON.stringify(body) : undefined,
-      headers: {
+      headers: dashboardHeaders({
         'X-Dashboard-Environment': activeEnvironmentId,
         ...(body ? { 'Content-Type': 'application/json' } : {})
-      },
+      }),
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
@@ -247,6 +247,7 @@ const mq = (() => {
       targets.map((row) => ({ key: row.instanceId, label: displayTarget(row) })), group);
     for (const [index, row] of targets.entries()) {
       const item = entry.items[index];
+      startOperationItem(item);
       try {
         const { service, instanceId, version } = row;
         const status = await request(`${route}/instances/action`,

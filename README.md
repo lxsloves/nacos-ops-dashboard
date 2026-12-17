@@ -28,6 +28,8 @@ DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 
 账号、环境、授权及已加密保存的连接凭据保存在项目目录的 `dashboard-data/`。首次打开页面创建管理员时，需要读取服务器上的 `dashboard-data/setup-token`。管理员创建成功后初始化码失效。
 
+使用旧版 Nginx 镜像的部署切换版本时，请用 `./deploy.sh` 初始化数据目录。环境和 MQ 路由按下节重新录入。Windows 上先用旧版的 `stop.bat` 停止 Nginx，再启动新版。
+
 原版本使用 Docker 命名卷时，已有数据仍在原卷中。切换到目录映射前，需要把原卷里的数据库和凭据密钥一起迁移到新目录。
 
 ## 账号与环境授权
@@ -51,6 +53,19 @@ DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 ## MQ 路由
 
 需要随部署固定路由时，可把 `mq-routes.deploy.json` 随部署包上传。`./deploy.sh` 会在目标文件不存在时将其复制到 `dashboard-data/mq-routes.json`。应用启动时读取该文件，并按 Nacos 地址、环境类型和 Namespace 匹配。匹配的路由优先于页面保存的值，无需在界面填写。更新现有部署配置文件后重启看板即可生效。
+
+部署文件使用以下格式，`nacosUrl` 和 `production` 要与看板里的环境配置一致。
+
+```json
+[
+  {
+    "nacosUrl": "http://nacos.example.test:8848/nacos/",
+    "production": false,
+    "namespace": "dev",
+    "gateway": "http://gateway:10403/ops/mq/"
+  }
+]
+```
 
 连接环境并选中 Namespace 后，管理员可以在「诊断信息」点击「设置当前 Namespace 的 MQ Gateway」。点击「测试连接」会从看板容器读取并验证当前 Namespace 的 MQ 实例列表，测试不会改动已保存的路由。旧版 Nginx 配置可直接复用同一环境、同一 Namespace 对应的 `proxy_pass` 地址。也可以在「连接设置」中批量填写 Namespace 到 MQ Gateway 的 JSON 对象，例如：
 

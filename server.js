@@ -395,6 +395,52 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
     fail(502, `无法识别 Nacos 管理接口（${statuses}）。请确认地址指向 Nacos 管理 API，且根路径或 /nacos/ 与部署一致`);
   }
 
+  async function preserveLegacyInstanceFields(environment, target) {
+    const catalog = new URL("v1/ns/catalog/instances", nacosUrl(environment));
+    for (const key of ["namespaceId", "groupName", "serviceName", "clusterName", "accessToken"]) {
+      if (target.searchParams.has(key)) catalog.searchParams.set(key, target.searchParams.get(key));
+    }
+    const cluster = catalog.searchParams.get("clusterName") || "DEFAULT";
+    catalog.searchParams.set("clusterName", cluster);
+    catalog.searchParams.set("pageSize", "500");
+    const ip = target.searchParams.get("ip");
+    const port = Number(target.searchParams.get("port"));
+    const signal = AbortSignal.timeout(12000);
+    let scanned = 0;
+
+    for (let page = 1; ; page += 1) {
+      catalog.searchParams.set("pageNo", String(page));
+      const upstream = await fetch(catalog, { redirect: "error", signal });
+      const payload = await upstream.json().catch(() => null);
+      const data = payload?.data ?? payload;
+      const instances = data?.list ?? data?.pageItems ?? data;
+      if (!upstream.ok || Number(payload?.code) >= 400 || !Array.isArray(instances)) {
+        fail(502, "无法读取旧版 Nacos 实例详情");
+      }
+      const matches = instances.filter((instance) => (instance?.ip || instance?.address) === ip &&
+        Number(instance.port) === port && (instance.clusterName || instance.cluster || "DEFAULT") === cluster);
+      if (matches.length > 1) fail(409, "旧版 Nacos 返回了多个同名实例，无法安全更新");
+      if (matches.length === 1) {
+        const { weight, ephemeral, metadata, healthy, app } = matches[0];
+        if (!Number.isFinite(weight) || typeof ephemeral !== "boolean" || typeof healthy !== "boolean" || !metadata ||
+            typeof metadata !== "object" || Array.isArray(metadata)) {
+          fail(502, "旧版 Nacos 实例缺少更新所需的字段");
+        }
+        // The legacy PUT replaces instance properties. Preserve values supplied by Nacos.
+        target.searchParams.set("weight", String(weight));
+        target.searchParams.set("ephemeral", String(ephemeral));
+        target.searchParams.set("metadata", JSON.stringify(metadata));
+        target.searchParams.set("healthy", String(healthy));
+        if (typeof app === "string" && app) target.searchParams.set("app", app);
+        return;
+      }
+      scanned += instances.length;
+      if (!instances.length || scanned >= Number(data?.count ?? data?.totalCount ?? scanned)) {
+        fail(404, "旧版 Nacos 实例不存在，请刷新列表");
+      }
+    }
+  }
+
   async function proxy(request, response, user, url) {
     const isMq = url.pathname.startsWith("/mq-api/");
     const environment = authorizedEnvironment(request, user);
@@ -432,12 +478,23 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       if (!write && !readPaths.has(path)) fail(404, "未知 Nacos 接口");
       if (method !== (write ? "PUT" : "GET")) fail(405, "请求方法不受支持");
       if (write && permission !== "write") fail(403, "当前环境为只读");
+      if (write) {
+        const enabled = url.searchParams.getAll("enabled");
+        if (enabled.length !== 1 || !["true", "false"].includes(enabled[0])) {
+          fail(400, "实例状态 enabled 必须为 true 或 false");
+        }
+        const port = Number(url.searchParams.get("port"));
+        if (!url.searchParams.get("serviceName")?.trim() || !url.searchParams.get("ip")?.trim() ||
+            !Number.isInteger(port) || port < 1 || port > 65535) {
+          fail(400, "请提供完整的 Nacos 实例标识");
+        }
+      }
       consolePath = !write && consoleReadPaths.get(path);
       usingConsole = Boolean(consolePath && consoleRoutes.get(environment)?.has(consolePath));
       target = new URL(usingConsole ? consolePath : path.slice(1), nacosUrl(environment));
       for (const key of [
-        "namespaceId", "groupName", "serviceName", "clusterName", "pageNo", "pageSize",
-        "hasIpCount", "withInstances", ...(write ? ["ip", "port", "enabled", "weight", "ephemeral", "metadata"] : [])
+        "namespaceId", "groupName", "serviceName", "clusterName",
+        ...(write ? ["ip", "port", "enabled"] : ["pageNo", "pageSize", "hasIpCount", "withInstances"])
       ]) {
         if (url.searchParams.has(key)) target.searchParams.set(key, url.searchParams.get(key));
       }
@@ -447,7 +504,8 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         if (token && version === 3) headers.accessToken = token;
         if (token && version === 1) target.searchParams.set("accessToken", token);
       }
-      // A grant may have changed while waiting for an upstream login.
+      if (path === "/v1/ns/instance") await preserveLegacyInstanceFields(environment, target);
+      // A grant may have changed during the upstream login or the legacy lookup.
       const latestUser = database.users.find((item) => item.id === user.id);
       const latestEnvironment = database.environments.find((item) => item.id === environment.id);
       const latestPermission = latestEnvironment === environment && latestUser && effectivePermission(latestUser, environment);
@@ -668,6 +726,10 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       }
       if (path === "/api/login" && method === "POST") return await authenticate(request, response);
       if (!user) fail(401, "请先登录看板");
+      const expectedAccount = request.headers["x-dashboard-account"];
+      if (expectedAccount !== undefined && expectedAccount !== user.id) {
+        fail(401, "看板会话已变化，请重新登录", "DASHBOARD_ACCOUNT_CHANGED");
+      }
       if (path === "/api/logout" && method === "POST") {
         sessions.delete(token);
         return json(response, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });

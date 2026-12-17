@@ -47,9 +47,16 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dataFile = join(dir, "dashboard.json");
   const upstreamCalls = [];
+  const persistentInstance = {
+    ip: "192.0.2.12", port: 8080, clusterName: "GRAY", weight: 0.5, ephemeral: false,
+    healthy: false, metadata: { release: "stable" }, app: "app-v2"
+  };
   const upstream = await listen(t, createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    upstreamCalls.push({ method: request.method, path: url.pathname, token: request.headers.accesstoken || url.searchParams.get("accessToken"), cookie: request.headers.cookie, pageNo: url.searchParams.get("pageNo") });
+    upstreamCalls.push({
+      method: request.method, path: url.pathname, token: request.headers.accesstoken || url.searchParams.get("accessToken"),
+      cookie: request.headers.cookie, pageNo: url.searchParams.get("pageNo"), query: Object.fromEntries(url.searchParams)
+    });
     response.setHeader("Content-Type", "application/json");
     if (request.headers.host.startsWith("localhost:") && url.pathname.includes("/v3/")) {
       response.statusCode = 404;
@@ -80,6 +87,13 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
       return response.end(JSON.stringify({ code: 200, data: {
         namespace: "test", group: "DEFAULT_GROUP", instances: [{ status: { state: "RUNNING" } }]
       } }));
+    }
+    if (url.pathname === "/nacos/v1/auth/users/login") {
+      return response.end(JSON.stringify({ accessToken: "fixture-legacy-token", tokenTtl: 600 }));
+    }
+    if (url.pathname === "/nacos/v1/ns/catalog/instances") {
+      const instance = url.searchParams.get("pageNo") === "1" ? { ...persistentInstance, port: 8081 } : persistentInstance;
+      return response.end(JSON.stringify({ list: [instance], count: 2 }));
     }
     const data = ["/nacos/v3/auth/user/login", "/v3/auth/user/login"].includes(url.pathname)
       ? { accessToken: "fixture-nacos-token", tokenTtl: 600 }
@@ -144,7 +158,10 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
   const legacy = await addEnvironment("模拟旧版", false, "/nacos/", upstream.replace("127.0.0.1", "localhost"));
   const grantsPath = `/api/admin/users/${viewerId}/grants`;
   const read = "/nacos/v3/admin/ns/instance/list?namespaceId=test";
-  const write = "/nacos/v3/admin/ns/instance/partial?namespaceId=test&enabled=false";
+  const writeParams = "namespaceId=test&groupName=GRAY_GROUP&serviceName=mock&clusterName=GRAY&ip=192.0.2.12&port=8080";
+  const writeV3 = `/nacos/v3/admin/ns/instance/partial?${writeParams}`;
+  const writeV2 = `/nacos/v1/ns/instance?${writeParams}`;
+  const write = `${writeV3}&enabled=false`;
   const mqWrite = "/mq-api/test/instances/action";
   const action = { namespace: "test", action: "PAUSE", service: "mock", instanceId: "mock" };
 
@@ -174,7 +191,45 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
     "/nacos/v3/auth/user/login", "/nacos/v3/admin/ns/instance/list"
   ]);
   assert.equal(upstreamCalls.at(-1).token, "fixture-nacos-token");
-  assert.equal((await request(write, { method: "PUT", cookie: viewer, env: staging })).status, 200);
+  const unrelated = "&weight=99&ephemeral=true&healthy=true&app=other&metadata=%7B%22release%22%3A%22other%22%7D";
+  const expectedIdentity = Object.fromEntries(new URLSearchParams(writeParams));
+  const beforeInvalidWrites = upstreamCalls.length;
+  const staleTab = await request(write, {
+    method: "PUT", cookie: viewer, env: staging, headers: { "X-Dashboard-Account": setup.data.user.id }
+  });
+  assert.equal(staleTab.status, 401);
+  assert.equal(staleTab.data.reason, "DASHBOARD_ACCOUNT_CHANGED");
+  for (const [path, env, cookie] of [[writeV3, staging, viewer], [writeV2, legacy, admin]]) {
+    for (const enabled of ["", "&enabled=no", "&enabled=true&enabled=false"]) {
+      assert.equal((await request(path + enabled + unrelated, { method: "PUT", cookie, env })).status, 400);
+    }
+  }
+  assert.equal(upstreamCalls.length, beforeInvalidWrites);
+  assert.equal((await request(write + unrelated, {
+    method: "PUT", cookie: viewer, env: staging, headers: { "X-Dashboard-Account": viewerId }
+  })).status, 200);
+  assert.deepEqual(upstreamCalls.at(-1).query, { ...expectedIdentity, enabled: "false" });
+
+  assert.equal((await request(writeV2 + "&enabled=true" + unrelated, { method: "PUT", cookie: admin, env: legacy })).status, 200);
+  assert.deepEqual(upstreamCalls.slice(-4).map(({ method, path }) => [method, path]), [
+    ["POST", "/nacos/v1/auth/users/login"], ["GET", "/nacos/v1/ns/catalog/instances"],
+    ["GET", "/nacos/v1/ns/catalog/instances"], ["PUT", "/nacos/v1/ns/instance"]
+  ]);
+  const catalogScope = {
+    namespaceId: "test", groupName: "GRAY_GROUP", serviceName: "mock", clusterName: "GRAY",
+    pageSize: "500", accessToken: "fixture-legacy-token"
+  };
+  assert.deepEqual(upstreamCalls.at(-3).query, { ...catalogScope, pageNo: "1" });
+  assert.deepEqual(upstreamCalls.at(-2).query, { ...catalogScope, pageNo: "2" });
+  assert.deepEqual(upstreamCalls.at(-1).query, {
+    ...expectedIdentity, enabled: "true", weight: "0.5", ephemeral: "false", healthy: "false", app: "app-v2",
+    metadata: JSON.stringify(persistentInstance.metadata), accessToken: "fixture-legacy-token"
+  });
+  const beforeMissingInstance = upstreamCalls.length;
+  const missingInstance = writeV2.replace("port=8080", "port=9090") + "&enabled=false";
+  assert.equal((await request(missingInstance, { method: "PUT", cookie: admin, env: legacy })).status, 404);
+  assert.deepEqual(upstreamCalls.slice(beforeMissingInstance).map(({ method }) => method), ["GET", "GET"]);
+
   const missingMq = await request("/mq-api/test/instances", { cookie: viewer, env: staging });
   assert.equal(missingMq.status, 404);
   assert.equal(missingMq.data.reason, "MQ_ROUTE_MISSING");

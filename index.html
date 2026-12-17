@@ -933,9 +933,12 @@
           state.operations = saved.slice(0, 15);
           for (const entry of state.operations) {
             for (const item of entry.items) {
-              if (item.status === "submitting") {
-                item.status = "checking";
-                item.detail = "页面已刷新，请核对实例状态";
+              if (item.status === "queued") {
+                item.status = "failure";
+                item.detail = "页面刷新前尚未提交";
+              } else if (item.status === "submitting") {
+                item.status = "unknown";
+                item.detail = "页面刷新时未收到操作结果，请核对当前状态";
               }
             }
           }
@@ -959,7 +962,10 @@
         const success = entry.items.filter((item) => item.status === "success").length;
         const failure = entry.items.filter((item) => item.status === "failure").length;
         const pending = entry.items.length - success - failure;
-        const labels = { success: "成功", failure: "失败", submitting: "提交中", checking: "待确认" };
+        const labels = {
+          success: "成功", failure: "失败", queued: "排队中",
+          submitting: "提交中", checking: "待确认", unknown: "结果未知"
+        };
         return `<details class="operation-entry" data-operation-id="${escapeHtml(entry.id)}"
             ${expanded.has(entry.id) || (index === 0 && !history.querySelector(`[data-operation-id="${entry.id}"]`)) ? "open" : ""}>
           <summary>${escapeHtml(new Date(entry.time).toLocaleTimeString())} · ${escapeHtml(entry.label)} · ${escapeHtml(entry.namespace)}
@@ -994,12 +1000,17 @@
       const entry = {
         id: `${time}-${state.operations.length}`, time, label, kind, desired, group,
         environmentId: activeEnvironmentId, namespace: state.instancesNamespace || state.namespaceId || "public",
-        items: items.map((item) => ({ ...item, status: "submitting", detail: "" }))
+        items: items.map((item) => ({ ...item, status: "queued", detail: "" }))
       };
       state.operations.unshift(entry);
       state.operations = state.operations.slice(0, 15);
       updateOperationHistory();
       return entry;
+    }
+
+    function startOperationItem(item) {
+      item.status = "submitting";
+      updateOperationHistory();
     }
 
     function awaitingOperations(kind, namespace) {
@@ -1044,7 +1055,7 @@
 
     async function requestJson(path, params = {}, { nacosScope, ...options } = {}) {
       if (!activeEnvironmentId) throw new Error("请先选择 Nacos 环境");
-      const headers = new Headers(options.headers);
+      const headers = dashboardHeaders(options.headers);
       headers.set("X-Dashboard-Environment", activeEnvironmentId);
       const response = await fetch(buildUrl(path, params), { cache: "no-store", ...options, headers });
       await checkSession(response);
@@ -1444,7 +1455,7 @@
     async function readNacosVersion() {
       if (state.nacosV3 !== null) return;
       const response = await fetch("/api/nacos-version", {
-        headers: { "X-Dashboard-Environment": activeEnvironmentId },
+        headers: dashboardHeaders({ "X-Dashboard-Environment": activeEnvironmentId }),
         cache: "no-store",
         signal: AbortSignal.timeout(15000)
       });
@@ -1594,16 +1605,12 @@
       if (state.nacosV3) {
         return requestJson("/v3/admin/ns/instance/partial", params, { method: "PUT" });
       }
-      return requestJson("/v1/ns/instance", {
-        ...params,
-        weight: instance.weight,
-        ephemeral: instance.ephemeral,
-        metadata: JSON.stringify(instance.metadata || {})
-      }, { method: "PUT" });
+      return requestJson("/v1/ns/instance", params, { method: "PUT" });
     }
 
     async function runBatch(enabled, explicitKeys) {
       if (!canWriteEnvironment() || state.loading || mq.isOperating()) return;
+      const connectionRevision = state.connectionRevision;
       const selected = explicitKeys
         ? state.instances.filter((item) => explicitKeys.includes(item.key))
         : getBatchTargets();
@@ -1619,21 +1626,24 @@
       );
       for (const [index, instance] of selected.entries()) {
         const item = entry.items[index];
+        startOperationItem(item);
         try {
           const result = await updateInstanceEnabled(instance, enabled);
+          if (connectionRevision !== state.connectionRevision) return;
           if (result === false || result === "false" || result?.data === false) throw new Error("Nacos 未接受状态更新");
           item.status = "checking";
           item.detail = "请求已受理，等待实例状态确认";
         } catch (error) {
+          if (connectionRevision !== state.connectionRevision) return;
           item.status = "failure";
           item.detail = explainError(error).slice(0, 180);
         }
         updateOperationHistory();
       }
       // Nacos catalog 在 PUT 后偶发不立即刷新,延迟 1s 再拉一次列表。
-      // 同步等,期间列表顶部 loading bar 一直显示,等 connectAndLoad 完成(它 finally 会 render 关 loading)
+      // 等待目录状态更新，再刷新仍在操作的连接。
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      await connectAndLoad();
+      if (connectionRevision === state.connectionRevision) await connectAndLoad();
     }
 
     function updateStateFromInput(target) {
@@ -1787,6 +1797,7 @@
 
     function showAccountForm() {
       clearConnection();
+      state.loading = false;
       activeEnvironmentId = "";
       environments.clear();
       users = [];
@@ -1814,15 +1825,21 @@
     async function checkSession(response) {
       if (response.status === 401 && account && !response.headers.has("X-Nacos-Upstream")) {
         showAccountForm();
-        showError(byId("account-error"), "看板会话已过期，请重新登录");
-        throw new Error("看板会话已过期");
+        showError(byId("account-error"), "看板会话已变化，请重新登录");
+        throw new Error("看板会话已变化");
       }
+    }
+
+    function dashboardHeaders(initialHeaders) {
+      const headers = new Headers(initialHeaders);
+      if (account) headers.set("X-Dashboard-Account", account.id);
+      return headers;
     }
 
     async function api(path, method = "GET", data) {
       const response = await fetch(path, {
         method,
-        headers: data === undefined ? undefined : { "Content-Type": "application/json" },
+        headers: dashboardHeaders(data === undefined ? undefined : { "Content-Type": "application/json" }),
         body: data === undefined ? undefined : JSON.stringify(data),
         cache: "no-store"
       });
