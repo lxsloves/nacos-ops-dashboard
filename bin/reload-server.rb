@@ -8,12 +8,14 @@ require "json"
 
 project_dir = ARGV[0] || Dir.pwd
 port = Integer(ARGV[1] || 18081)
-nginx_conf = File.join(project_dir, "nginx-local.conf")
 nginx_rendered = File.join(project_dir, ".nginx.rendered.conf")
 pid_file = File.join(project_dir, ".reload-server.pid")
 log_file = File.join(project_dir, ".reload-server.log")
 
 def find_nginx(project_dir)
+  override = ENV["NACOS_NGINX_BIN"]
+  return override unless override.to_s.empty?
+
   os = `uname -s`.strip.downcase
   arch = `uname -m`.strip
   arch = "x86_64" if %w[x86_64 amd64].include?(arch)
@@ -28,35 +30,19 @@ end
 
 def get_nacos_url(nginx_conf)
   return "" unless File.file?(nginx_conf)
-  host = File.read(nginx_conf)[%r{proxy_pass\s+https?://([^/]+)/nacos/;}, 1]
-  host ? "http://#{host}/nacos/" : ""
+  File.read(nginx_conf)[%r{proxy_pass\s+(https?://[^/]+/nacos/);}, 1] || ""
 end
 
-def set_nacos_url!(nginx_conf, host)
+def set_nacos_url!(nginx_conf, target)
   text = File.read(nginx_conf)
   unless text =~ %r{proxy_pass\s+https?://[^/]+/nacos/;}
     raise "proxy_pass /nacos/ not found"
   end
-  updated = text.sub(%r{(proxy_pass\s+https?://)[^/]+(/nacos/;)}) { "#{$1}#{host}#{$2}" }
+  updated = text.gsub(%r{(proxy_pass\s+|set\s+\$nacos_target\s+)https?://[^/]+/nacos/;}) { "#{$1}#{target};" }
   return if updated == text
   tmp = "#{nginx_conf}.tmp.#{Process.pid}"
   File.write(tmp, updated)
   File.rename(tmp, nginx_conf)
-end
-
-def render_conf!(project_dir, nginx_conf, nginx_rendered)
-  template = File.read(nginx_conf).gsub("${DASHBOARD_ROOT}", project_dir)
-  File.write(nginx_rendered, <<~CONF)
-    worker_processes 1;
-    pid #{project_dir}/.nginx.pid;
-    error_log #{project_dir}/.nginx.log warn;
-    events { worker_connections 256; }
-    http {
-      default_type application/octet-stream;
-      access_log off;
-      sendfile on;
-    #{template}}
-  CONF
 end
 
 def reload_nginx!(nginx_bin, nginx_rendered)
@@ -118,7 +104,7 @@ server.mount_proc("/api/nacos-url") do |req, res|
   end
 
   if req.request_method == "GET"
-    res.body = JSON.generate({ "url" => get_nacos_url(nginx_conf) })
+    res.body = JSON.generate({ "url" => get_nacos_url(nginx_rendered) })
     log!(log_file, "GET /api/nacos-url -> 200")
     next
   end
@@ -127,19 +113,26 @@ server.mount_proc("/api/nacos-url") do |req, res|
     begin
       body = JSON.parse(req.body || "{}")
       url = body["url"].to_s
-      unless url =~ %r{\Ahttps?://([^/]+)/nacos(/|\z|[?#])}
+      unless url =~ %r{\Ahttps?://((?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(?::[0-9]{1,5})?)/nacos/?\z}
         res.status = 400
-        res.body = '{"ok":false,"error":"格式应为 http://host:port/nacos/(可以是完整浏览器 URL,例如 http://host:8848/nacos/#/xxx)"}'
+        res.body = '{"ok":false,"error":"格式应为 http://host:port/nacos/（或 https://）"}'
         log!(log_file, "POST /api/nacos-url -> 400")
         next
       end
       host = Regexp.last_match(1)
       proto = url.start_with?("https://") ? "https" : "http"
       clean_url = "#{proto}://#{host}/nacos/"
-      set_nacos_url!(nginx_conf, host)
-      render_conf!(project_dir, nginx_conf, nginx_rendered)
-      reload_nginx!(nginx_bin, nginx_rendered)
-      res.body = JSON.generate({ "ok" => true, "url" => clean_url, "host" => host })
+      previous_target = get_nacos_url(nginx_rendered)
+      begin
+        set_nacos_url!(nginx_rendered, clean_url)
+        reload_nginx!(nginx_bin, nginx_rendered)
+      rescue StandardError
+        unless previous_target.empty?
+          set_nacos_url!(nginx_rendered, previous_target)
+        end
+        raise
+      end
+      res.body = JSON.generate({ "ok" => true, "url" => clean_url, "host" => host, "target" => clean_url })
       log!(log_file, "POST /api/nacos-url -> 200")
     rescue StandardError => e
       res.status = 500

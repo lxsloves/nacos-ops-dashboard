@@ -17,12 +17,15 @@ if command -v ruby >/dev/null 2>&1 && [[ -f "$SELF_DIR/reload-server.rb" ]] \
 fi
 
 # ---------- 回退:bash + nc ----------
-NGINX_CONF="$PROJECT_DIR/nginx-local.conf"
 NGINX_RENDERED="$PROJECT_DIR/.nginx.rendered.conf"
 PID_FILE="$PROJECT_DIR/.reload-server.pid"
 LOG_FILE="$PROJECT_DIR/.reload-server.log"
 
 find_nginx() {
+  if [[ -n "${NACOS_NGINX_BIN:-}" ]]; then
+    printf '%s\n' "$NACOS_NGINX_BIN"
+    return
+  fi
   local os arch p
   os=$(uname -s | tr 'A-Z' 'a-z')
   arch=$(uname -m)
@@ -39,33 +42,18 @@ find_nginx() {
 NGINX_BIN="$(find_nginx)"
 
 get_nacos_url() {
-  [[ -f "$NGINX_CONF" ]] || { printf '\n'; return; }
-  grep -oE 'proxy_pass[[:space:]]+https?://[^/]+/nacos/;' "$NGINX_CONF" 2>/dev/null \
-    | head -1 | sed -nE 's|.*https?://([^/]+)/nacos/;.*|http://\1/nacos/|p'
+  [[ -f "$NGINX_RENDERED" ]] || { printf '\n'; return; }
+  grep -oE 'proxy_pass[[:space:]]+https?://[^/]+/nacos/;' "$NGINX_RENDERED" 2>/dev/null \
+    | head -1 | sed -nE 's|.*(https?://[^/]+/nacos/);.*|\1|p'
 }
 
 set_nacos_url() {
-  local host="$1" tmp
-  [[ -f "$NGINX_CONF" ]] || return 1
-  tmp="${NGINX_CONF}.tmp.$$"
-  sed -E "s|(proxy_pass[[:space:]]+https?://)[^/]+(/nacos/;)|\1${host}\2|" "$NGINX_CONF" > "$tmp" && mv "$tmp" "$NGINX_CONF"
-}
-
-render_conf() {
-  local template
-  template=$(<"$NGINX_CONF")
-  template="${template//\$\{DASHBOARD_ROOT\}/$PROJECT_DIR}"
-  cat > "$NGINX_RENDERED" <<EOF
-worker_processes 1;
-pid $PROJECT_DIR/.nginx.pid;
-error_log $PROJECT_DIR/.nginx.log warn;
-events { worker_connections 256; }
-http {
-  default_type application/octet-stream;
-  access_log off;
-  sendfile on;
-${template}}
-EOF
+  local target="$1" tmp
+  [[ -f "$NGINX_RENDERED" ]] || return 1
+  tmp="${NGINX_RENDERED}.tmp.$$"
+  sed -E "s|(proxy_pass[[:space:]]+)https?://[^/]+/nacos/;|\1${target};|" "$NGINX_RENDERED" \
+    | sed -E "s|(set[[:space:]]+\\\$nacos_target[[:space:]]+)https?://[^/]+/nacos/;|\1${target};|" > "$tmp" \
+    && mv "$tmp" "$NGINX_RENDERED"
 }
 
 reload_nginx() {
@@ -135,9 +123,14 @@ handle_request() {
           if [[ "$proto" == "http" && "$host" == "${NACOS_FORWARD_FROM:-}" && -n "${NACOS_FORWARD_TO:-}" ]]; then
             upstream_host="$NACOS_FORWARD_TO"
           fi
-          if set_nacos_url "$upstream_host" && render_conf && reload_nginx; then
-            resp_body="{\"ok\":true,\"url\":\"$clean_url\",\"host\":\"$host\"}"
+          target="${proto}://${upstream_host}/nacos/"
+          previous_target=$(get_nacos_url)
+          if set_nacos_url "$target" && reload_nginx; then
+            resp_body="{\"ok\":true,\"url\":\"$clean_url\",\"host\":\"$host\",\"target\":\"$target\"}"
           else
+            if [[ -n "$previous_target" ]]; then
+              set_nacos_url "$previous_target"
+            fi
             status=500
             resp_body='{"ok":false,"error":"reload 失败(检查 .reload-server.log 和 .nginx.log)"}'
           fi
