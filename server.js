@@ -1,14 +1,15 @@
 "use strict";
 
 const { createServer } = require("node:http");
-const { createCipheriv, createDecipheriv, randomBytes, randomUUID, scrypt, timingSafeEqual } = require("node:crypto");
+const { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } = require("node:crypto");
 const { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join, resolve } = require("node:path");
 const { promisify } = require("node:util");
 const { createAgentRollout } = require("./agent-rollout");
 
 const deriveKey = promisify(scrypt);
-const sessionLifetime = 8 * 60 * 60 * 1000;
+const day = 86400000;
+const sessionLifetime = 400 * day;
 const cookieName = "nacos_dashboard_session";
 const readPaths = new Set([
   "/v3/admin/core/state", "/v3/admin/core/namespace/list", "/v3/admin/ns/service/list",
@@ -200,7 +201,29 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       (namespace !== "tools-pre" || user.role === "admin");
   }
 
-  const sessions = new Map();
+  const sessionFile = dataFile + ".sessions";
+  let sessions = new Map();
+  try {
+    sessions = new Map(JSON.parse(readFileSync(sessionFile, "utf8")));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+
+  function saveSessions(next) {
+    const now = Date.now();
+    for (const [key, entry] of next) {
+      if (entry.expires <= now) next.delete(key);
+    }
+    const temporary = sessionFile + "." + process.pid + ".tmp";
+    writeFileSync(temporary, JSON.stringify([...next]), { mode: 0o600 });
+    renameSync(temporary, sessionFile);
+    sessions = next;
+  }
+
+  function sessionKey(token) {
+    return token && createHash("sha256").update(token).digest("hex");
+  }
+
   const credentials = new Map();
   const consoleRoutes = new WeakMap();
   const attempts = new Map();
@@ -290,13 +313,11 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
   }
 
   function login(response, request, user) {
-    const now = Date.now();
-    for (const [token, session] of sessions) {
-      if (session.expires <= now) sessions.delete(token);
-    }
-    sessions.delete(sessionToken(request));
+    const next = new Map(sessions);
+    next.delete(sessionKey(sessionToken(request)));
     const token = randomBytes(32).toString("hex");
-    sessions.set(token, { userId: user.id, expires: now + sessionLifetime });
+    next.set(sessionKey(token), { userId: user.id, expires: Date.now() + sessionLifetime });
+    saveSessions(next);
     json(response, 200, { user: userView(user) }, { "Set-Cookie": sessionCookie(token, sessionLifetime / 1000) });
   }
 
@@ -720,8 +741,17 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         return;
       }
       const token = sessionToken(request);
-      const session = sessions.get(token);
+      const key = sessionKey(token);
+      const session = sessions.get(key);
       const user = session?.expires > Date.now() && database.users.find((item) => item.id === session.userId);
+      // Keep the same object so concurrent Agent checks still recognize this session.
+      if (user && path !== "/api/logout" && session.expires <= Date.now() + sessionLifetime - day) {
+        const renewed = { ...session, expires: Date.now() + sessionLifetime };
+        saveSessions(new Map(sessions).set(key, renewed));
+        session.expires = renewed.expires;
+        sessions.set(key, session);
+        response.setHeader("Set-Cookie", sessionCookie(token, sessionLifetime / 1000));
+      }
       if (path === "/api/session" && method === "GET") {
         return json(response, 200, {
           user: user ? userView(user) : null,
@@ -768,7 +798,9 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         fail(401, "看板会话已变化，请重新登录", "DASHBOARD_ACCOUNT_CHANGED");
       }
       if (path === "/api/logout" && method === "POST") {
-        sessions.delete(token);
+        const next = new Map(sessions);
+        next.delete(key);
+        saveSessions(next);
         return json(response, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
       }
       if (path === "/api/environments" && method === "GET") {
@@ -807,7 +839,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         const environment = authorizedEnvironment(request, user);
         function authorize() {
           if (response.destroyed) fail(499, "看板请求已断开");
-          if (sessions.get(token) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
+          if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
           const current = database.users.find((item) => item.id === user.id);
           if (!current || !database.environments.includes(environment) ||
               !(requireWrite ? canWriteAgent(current, environment, rollout[1]) : effectivePermission(current, environment))) {

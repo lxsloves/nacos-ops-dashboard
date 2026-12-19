@@ -10,7 +10,7 @@
 - Windows 运行 `start.bat`，在启动窗口按 Ctrl+C 停止。
 - Docker 服务器部署执行 `./deploy.sh`，停止执行 `docker compose down`。
 
-打开 [本地看板](http://localhost:18080/dashboard/)。首次访问时创建管理员，密码至少 12 个字符。直接运行 Node 时，默认仅在本机可访问。直接以 Node 运行时可以使用 `DASHBOARD_HOST`、`DASHBOARD_PORT` 配置监听地址和端口。如果通过 HTTPS 反向代理提供访问，设置 `DASHBOARD_SECURE_COOKIES=1` 并保留原始 Host。
+打开 [本地看板](http://localhost:18080/dashboard/)。看板登录会话随访问自动续期，重启后保留。连续 400 天未访问、清除浏览器 Cookie 或主动退出后需重新登录。共享电脑用完请退出。首次访问时创建管理员，密码至少 12 个字符。直接运行 Node 时，默认仅在本机可访问。直接以 Node 运行时可以使用 `DASHBOARD_HOST`、`DASHBOARD_PORT` 配置监听地址和端口。如果通过 HTTPS 反向代理提供访问，设置 `DASHBOARD_SECURE_COOKIES=1` 并保留原始 Host。
 
 ## Docker 服务器部署
 

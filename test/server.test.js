@@ -312,9 +312,12 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
   assert.equal((await request(read, { cookie: viewer, env: production })).status, 403);
   assert.equal((await request("/api/logout", { method: "POST", cookie: viewer })).status, 200);
   assert.equal((await request("/api/environments", { cookie: viewer })).status, 401);
-  // A new process restores only explicitly remembered credentials.
+  // Dashboard sessions survive restart independently of remembered Nacos credentials.
   origin = await listen(t, createDashboard({ dataFile }));
-  assert.equal((await request("/api/environments", { cookie: admin })).status, 401);
+  assert.equal((await request("/api/environments", { cookie: admin })).status, 200);
+  assert.equal((await request("/api/environments", { cookie: viewer })).status, 401);
+  const stored = await readFile(dataFile + ".sessions", "utf8");
+  assert.equal(stored.includes(admin.split("=")[1]), false);
   const secondLogin = await request("/api/login", { method: "POST", data: adminLogin });
   const secondAdmin = secondLogin.cookie.split(";")[0];
   const restored = (await request("/api/environments", { cookie: secondAdmin })).data.environments;
@@ -326,4 +329,28 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
   for (const secret of [adminLogin.password, viewerLogin.password, "mock-nacos-password", "mock-nacos-user", "fixture-nacos-token"]) {
     assert.equal(database.includes(secret), false);
   }
+});
+
+test("active sessions renew beyond 400 days and logout survives restart", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "dashboard-session-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dataFile = join(dir, "dashboard.json");
+  let origin = await listen(t, createDashboard({ dataFile }));
+  const now = Date.now();
+  let days = 0;
+  t.mock.method(Date, "now", () => now + days * 86400000);
+  const setup = await fetch(origin + "/api/setup", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "session-test", password: "mock-session-password" })
+  });
+  const headers = { Cookie: setup.headers.get("set-cookie").split(";")[0] };
+  for (days of [300, 600]) {
+    origin = await listen(t, createDashboard({ dataFile }));
+    const response = await fetch(origin + "/api/session", { headers });
+    assert.match(response.headers.get("set-cookie"), /Max-Age=34560000/);
+    assert.equal((await response.json()).user.username, "session-test");
+  }
+  assert.equal((await fetch(origin + "/api/logout", { method: "POST", headers })).status, 200);
+  origin = await listen(t, createDashboard({ dataFile }));
+  assert.equal((await (await fetch(origin + "/api/session", { headers })).json()).user, null);
 });
