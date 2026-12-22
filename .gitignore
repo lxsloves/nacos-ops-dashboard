@@ -24,3 +24,5 @@
 /mq-routes.deploy.json
 
 /nacos-ops-dashboard-deploy*.tar.gz
+
+/node_modules/

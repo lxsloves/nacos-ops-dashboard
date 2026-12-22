@@ -1,0 +1,6 @@
+{
+  "name": "nacos-ops-dashboard",
+  "private": true,
+  "scripts": { "test": "node --test" },
+  "dependencies": { "yaml": "2.9.1" }
+}

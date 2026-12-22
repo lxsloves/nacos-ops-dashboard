@@ -580,6 +580,15 @@
     #confirm .actions { justify-content: flex-end; }
     .mq-status small { display: block; margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; }
     [data-agent-status] { margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    #transfer-panel { margin: 0 0 12px; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+    #transfer-panel .header { flex-wrap: wrap; }
+    #transfer-config, #transfer-result:not(:empty) { margin-top: 6px; }
+    #transfer-queues > div { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 8px; font-variant-numeric: tabular-nums; }
+    #transfer-queues strong { font-size: 15px; }
+    #transfer-dialog { width: min(560px, calc(100% - 24px)); max-height: 90vh; overflow-wrap: anywhere; padding: 18px; color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+    #transfer-dialog::backdrop { background: #18243570; }
+    #transfer-nodes { max-height: 32vh; overflow: auto; padding-left: 20px; }
+    #transfer-dialog h2 { margin-top: 0; }
     #agent-notice { display: block; margin: 0 0 8px; overflow-wrap: anywhere; }
     #agent-notice:empty { display: none; }
     #agent-cancel { margin-bottom: 8px; }
@@ -786,6 +795,15 @@
             <h2 class="section-title" id="instance-list-title">实例列表</h2>
             <span class="usage-note" id="instance-mq-scope"></span>
           </header>
+          <section id="transfer-panel" aria-labelledby="transfer-heading" hidden>
+            <div class="header">
+              <strong id="transfer-heading">分镜视频转存 · System</strong>
+              <button type="button" id="transfer-edit" class="primary" hidden>调整转存并发</button>
+            </div>
+            <div id="transfer-config"></div>
+            <div id="transfer-queues"></div>
+            <div id="transfer-result" role="status"></div>
+          </section>
           <div id="agent-notice" role="status"></div>
           <button id="agent-cancel" type="button" hidden>中止等待（不会自动上线）</button>
           <div class="table-panel"></div>
@@ -866,6 +884,23 @@
     </div>
   </form>
 </dialog>
+<dialog id="transfer-dialog" aria-labelledby="transfer-title">
+  <form id="transfer-form">
+    <h2 id="transfer-title">调整分镜视频转存并发</h2>
+    <p id="transfer-scope"></p>
+    <p>修改共享配置 yueyi-system.yml，以下节点及后续接入的同配置实例都会收到更新。暂停中的节点不会自动恢复。</p>
+    <ul id="transfer-nodes"></ul>
+    <div class="field">
+      <label for="transfer-input">每实例目标并发（正整数）</label>
+      <input id="transfer-input" type="text" inputmode="numeric" required pattern="[0-9]+" autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button id="transfer-cancel" type="button" autofocus>取消</button>
+      <button id="transfer-apply" type="submit" class="primary">确认调整</button>
+    </div>
+  </form>
+</dialog>
+  <script src="/dashboard/transfer-ui.js"></script>
   <script src="/dashboard/mq.js"></script>
   <script src="/dashboard/agent-ui.js"></script>
   <script>
@@ -1403,7 +1438,7 @@
             <td data-label="上线"><span class="status ${item.enabled ? "good" : "warn"}">${item.enabled ? "上线" : "下线"}</span></td>
             <td data-label="权重">${escapeHtml(item.weight)}</td>
             <td class="metadata" data-label="附加信息" title="${escapeHtml(metadata)}">${renderMetadata(item.metadata)}${agent.info || ""}</td>
-            <td class="mq-status" data-label="MQ 消费">${mq.renderInfo(consumer)}</td>
+            <td class="mq-status" data-label="MQ 消费">${mq.renderInfo(consumer, item)}</td>
             <td class="instance-actions" data-label="操作">
               <div class="row-actions">
                 ${!writable ? "—" : item.enabled
@@ -1423,6 +1458,7 @@
         <button data-action="mq-batch-RESUME" ${!busy && mq.canAct("RESUME", resumeTargets) ? "" : "disabled"}>批量恢复消费（${resumeTargets.length}）</button>
       ` : activeEnvironmentId ? '<span class="permission-label">只读环境</span>' : "";
       document.getElementById("instance-mq-scope").textContent = mq.statusText();
+      transfer.updateButton(busy);
       selectors.table.innerHTML = `
         ${state.loading && !agentRollout.isOperating() ? `<div class="loading-overlay">正在处理,请稍候…</div>` : ""}
         <div class="batch-bar">

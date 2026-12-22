@@ -29,3 +29,5 @@ README.md
 dashboard-data/
 
 mq-routes.deploy.json
+
+node_modules/

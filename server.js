@@ -6,6 +6,7 @@ const { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } = requi
 const { dirname, join, resolve } = require("node:path");
 const { promisify } = require("node:util");
 const { createAgentRollout } = require("./agent-rollout");
+const { createTransfer } = require("./transfer");
 
 const deriveKey = promisify(scrypt);
 const day = 86400000;
@@ -25,6 +26,7 @@ const writePaths = new Set(["/v3/admin/ns/instance/partial", "/v1/ns/instance"])
 const assets = new Map([
   ["/dashboard/", ["index.html", "text/html"]],
   ["/dashboard/agent-ui.js", ["agent-ui.js", "text/javascript"]],
+  ["/dashboard/transfer-ui.js", ["transfer-ui.js", "text/javascript"]],
   ["/dashboard/mq.js", ["mq.js", "text/javascript"]]
 ]);
 
@@ -185,6 +187,15 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
 
   const managedMqRoutes = loadManagedMqRoutes(join(dirname(dataFile), "mq-routes.json"));
   const agent = createAgentRollout(requestAgent);
+  const transfer = createTransfer({
+    queueFile: join(dirname(dataFile), "transfer-queues.json"), nacosUrl, tokenFor,
+    async readMq(environment, namespace) {
+      const response = await fetchMq(routedMqEndpoint(environment, namespace, "instances"));
+      const result = await response.json();
+      if (!response.ok || result?.code !== 200 || result.data?.readOnly) fail(409, "无法确认 MQ 实例及操作范围");
+      return result.data;
+    }
+  });
 
   function deploymentMqRoutes(environment) {
     return Object.fromEntries(managedMqRoutes
@@ -817,6 +828,34 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       if (path.startsWith("/api/admin/")) {
         if (user.role !== "admin") fail(403, "需要管理员权限");
         return await admin(request, response, url);
+      }
+      const transferPath = /^\/transfer-api\/([\w.-]+)$/.exec(path);
+      if (transferPath) {
+        const namespace = transferPath[1];
+        const write = method === "POST";
+        if (!write && method !== "GET") fail(405, "请求方法不受支持");
+        if (url.search) fail(400, "转存接口不接受查询参数");
+        if (expectedAccount !== user.id) fail(401, "请重新确认当前看板账号");
+        const site = request.headers["sec-fetch-site"];
+        const scheme = secureCookies || request.socket.encrypted ? "https" : "http";
+        if ((site && site !== "same-origin") || ((origin || write) && origin !== `${scheme}://${request.headers.host}`)) {
+          fail(403, "转存操作仅接受看板同源请求");
+        }
+        if (write && !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
+          fail(415, "请使用 JSON 提交并发设置");
+        }
+        const environment = authorizedEnvironment(request, user);
+        function authorize() {
+          if (response.destroyed) fail(499, "看板请求已断开");
+          if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
+          const current = database.users.find(item => item.id === user.id);
+          if (!current || !database.environments.includes(environment) || !effectivePermission(current, environment) ||
+              (write && current.role !== "admin")) fail(403, "仅授权管理员可调整转存并发");
+        }
+        authorize();
+        routedMqEndpoint(environment, namespace, "instances");
+        const command = write ? await body(request) : undefined;
+        return json(response, 200, await transfer.run(environment, namespace, user.id, authorize, command));
       }
       const rollout = /^\/agent-api\/([\w.-]+)\/instances(\/action)?$/.exec(path);
       if (rollout) {

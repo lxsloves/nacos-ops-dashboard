@@ -4,7 +4,7 @@
 
 ## 启动
 
-需要 Node.js 22 或更新版本，无需安装 npm 依赖。
+直接运行需要 Node.js 22 或更新版本。首次运行或依赖更新后先执行 `npm ci --ignore-scripts` 安装 YAML 解析器。Docker 构建会自动安装。
 
 - macOS / Linux 执行 `./start.sh`，停止执行 `./stop.sh`。
 - Windows 运行 `start.bat`，在启动窗口按 Ctrl+C 停止。
@@ -77,6 +77,41 @@ DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 
 如果 MQ 由同一个 Nacos 端口转发，路由可写为相对路径，例如 `{"tools-pre":"/tools-pre/"}`。看板以当前环境的 Nacos 主机和端口为准，从根路径拼接为 `/tools-pre/instances`，不继承 `/nacos/` 前缀。完整 Gateway URL 仍可独立配置。Gateway 地址须能从看板服务访问。配置保存在对应环境，普通用户对 MQ 的读写权限与该环境一致。原有 `.mq-routes/` 中的 Nginx 路由可以按上面的格式重新录入。使用 Docker 宿主机转发 Nacos 时，可设置 `NACOS_FORWARD_FROM` 和 `NACOS_FORWARD_TO` 为原始和转发后的 `host:port`。
 
+将看板部署到另一台服务器时，要单独配置该服务器能访问的 Gateway 地址。仅复制代码不会迁移看板数据、MQ 路由或宿主机的端口转发。若原路由使用 `host.docker.internal`，请确认新主机已提供对应的转发并能从容器访问。在新看板选择对应环境和 Namespace，用「测试连接」核对实例列表后再保存。
+
+## 灵境 System 分镜视频转存
+
+在配置了 MQ Gateway 的环境选择 Namespace，刷新实例。看板从 `GET /ops/mq/instances` 读取 `yueyi-system` 的 `status.storyboardTransfer`。System 与 Gateway 均需支持该字段。实例列表区分容器接受的目标 `configuredConcurrency`、实际消费者数 `consumerCount`（含空闲）和正在处理的任务数 `status.activeCount`。未启用的实例不提供消费操作。旧版缺失指标时显示未知，保留已有的暂停、排空和恢复流程。
+
+### 调整共享配置
+
+仅看板管理员可点「调整转存并发」。确认框显示环境、Namespace 和所有登记的 System HTTP 节点，包括当前筛选隐藏的节点。操作作用于共享配置，后续接入该配置的节点也会收到更新。手输正整数，范围由 System 的 Java int 决定（1 至 2147483647），按实际资源容量设置。看板不会重启服务或恢复已暂停的消费者。
+
+服务端沿用当前环境的 Nacos 连接。只修改 `DEFAULT_GROUP / yueyi-system.yml` 中的 `ai.storyboard.transfer.concurrency`，缺项默认 20。当前写入支持验证过的 Nacos 2.5.1 普通配置，要求账号有配置读写、服务目录和灰度查询权限。提交前核对节点、版本、配置摘要及灰度，使用 `casMd5` 条件写入，随后回读原文和元数据。多文档、别名或不明确的 YAML 不会写入。已存在 IP 灰度时整份配置只读，显示灰度名单和目标。Nacos 的普通配置 CAS 不覆盖灰度名单或元数据，不能跨接口锁定灰度发布，请错开其他配置发布窗口。这里按默认配置和 IP 灰度区分节点，不推断标签路由。
+
+「已配置」表示 Nacos 回读成功。实际生效需要运行中的每个容器上报对应目标和消费者数，看板最多自动跟踪一分钟，之后可手动刷新。失败或超时先核对当前配置和实例，系统不会自动重试写入。
+
+### 队列积压
+
+可选配置文件为数据目录下的 `transfer-queues.json`（Docker 默认 `dashboard-data/transfer-queues.json`）。仅在部署主机配置，让看板进程可读，权限建议 0600，重启看板加载。按 Nacos 根地址、环境类型、Namespace 和主队列名各配置一条。使用受信的 RabbitMQ Management 地址和只读监控账号，服务端需要能访问该端点。示例中的账号字段留空，在部署时填写，勿提交凭据。
+
+```json
+[
+  {
+    "nacosUrl": "http://nacos.example.test:8848/nacos/",
+    "production": false,
+    "namespace": "dev",
+    "queueName": "system.storyboard-transfer.dev.v1",
+    "url": "https://broker.example.test",
+    "vhost": "/",
+    "username": "",
+    "password": ""
+  }
+]
+```
+
+`queueName` 取实例上报的实际主队列名。同环境共享队列只显示一次，不受实例筛选影响。服务端分别查询主队列、`.retry` 和 `.dead` 的管理 API，主队列显示 Ready 和未确认，重试和死信显示各自的消息总数。RabbitMQ 需启用管理统计，缺少权限、统计或队列时显示未知。浏览器仅接收队列名和数字。
+
 ## 灵境 Agent 单台排空
 
 ### 接入
@@ -109,10 +144,11 @@ DASHBOARD_BIND_IP=192.168.1.20 DASHBOARD_PUBLIC_PORT=18080 ./deploy.sh
 
 运行 `node --test` 验证授权、MQ 路由复用、单台操作和回读。测试使用临时数据目录和本机模拟的 Nacos、MQ 与 Agent Gateway。
 
-已安装 Chrome 且 Node 可加载 Playwright 时，运行 `node --test e2e/agent.browser.js` 验证完整点击流程。也可临时安装测试依赖，运行时无需真实服务或密钥。
+使用 Playwright 自带的独立无头 Chromium 验证 Agent 和转存操作的完整点击流程。也可临时安装测试依赖，运行时无需真实服务或密钥。
 
 ```bash
 deps=$(mktemp -d)
 npm install --prefix "$deps" playwright
-NODE_PATH="$deps/node_modules" node --test e2e/agent.browser.js
+"$deps/node_modules/.bin/playwright" install chromium
+PLAYWRIGHT_BUNDLED_CHROMIUM=1 NODE_PATH="$deps/node_modules" node --test e2e/*.browser.js
 ```

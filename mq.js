@@ -6,6 +6,7 @@ const mq = (() => {
     ['RUNNING', ['消费中', 'good']],
     ['STARTING', ['启动中', 'warn']],
     ['DRAINING', ['排空中', 'warn']],
+    ['DISABLED', ['未启用', 'neutral']],
     ['PAUSED', ['已暂停', 'neutral']],
     ['PARTIAL', ['部分运行', 'warn']],
     ['UNAVAILABLE', ['不可用', 'bad']]
@@ -45,6 +46,7 @@ const mq = (() => {
   }
 
   function reset() {
+    transfer.reset();
     snapshot = undefined;
     instances.clear();
     stale = true;
@@ -57,6 +59,7 @@ const mq = (() => {
   }
 
   function rowState(row) {
+    if (row.service === 'yueyi-system' && row.status?.storyboardTransfer?.enabled === false) return 'DISABLED';
     return row.error || !stateLabels.has(row.status?.state)
       ? 'UNAVAILABLE' : row.status.state;
   }
@@ -98,18 +101,19 @@ const mq = (() => {
     return instances.get(instanceKey(instance.groupName, instance.serviceName, instance.ip, instance.port, instance.clusterName));
   }
 
-  function renderInfo(row) {
-    if (!row) return '—';
+  function renderInfo(row, item) {
+    const system = item.serviceName === 'yueyi-system' && item.groupName === 'DEFAULT_GROUP';
+    if (!row) return system ? '<small>转存状态不可用</small>' : '—';
     const [label, style] = stateLabels.get(rowState(row));
     const detail = row.error || row.status?.error;
     return `<span class="status ${style}">${label}</span>
       ${row.version ? `<small>版本 ${escapeHtml(row.version)}</small>` : ''}
-      ${row.status?.activeCount != null ? `<small>处理中 ${escapeHtml(row.status.activeCount)}</small>` : ''}
+      ${system ? transfer.rowInfo(row) : row.status?.activeCount != null ? `<small>处理中 ${escapeHtml(row.status.activeCount)}</small>` : ''}
       ${detail ? `<small>${escapeHtml(detail)}</small>` : ''}`;
   }
 
   function isLocked() {
-    return !canWriteEnvironment() || switchingEnvironment || state.loading || loading || stale || operating || dialog.open || !scopeMatches();
+    return !canWriteEnvironment() || switchingEnvironment || state.loading || loading || stale || operating || dialog.open || transfer.busy() || !scopeMatches();
   }
 
   function canAct(action, targets) {
@@ -167,16 +171,16 @@ const mq = (() => {
 
   function schedulePoll() {
     clearTimeout(poll);
-    if (stale || operating || dialog.open || !scopeMatches()) return;
+    if (stale || operating || dialog.open || transfer.busy() || !scopeMatches()) return;
     const recentPending = awaitingOperations('mq', snapshot.namespace)
       .some((entry) => entry.group === snapshot.group && Date.now() - entry.time < 60000);
-    if (recentPending || snapshot.instances.some((row) => ['STARTING', 'DRAINING'].includes(row.status?.state))) {
+    if (transfer.polling() || recentPending || snapshot.instances.some((row) => ['STARTING', 'DRAINING'].includes(row.status?.state))) {
       poll = setTimeout(() => refresh(true), 3000);
     }
   }
 
   async function refresh(automatic = false) {
-    if (!state.connected || loading || operating || dialog.open) return;
+    if (!state.connected || loading || operating || dialog.open || transfer.busy()) return;
     clearTimeout(poll);
     const connectionRevision = state.connectionRevision;
     const { instancesNamespace: namespace, instancesNacosUpstream: upstream } = state;
@@ -198,11 +202,13 @@ const mq = (() => {
       }
       stale = false;
       confirmMqOperations();
+      transfer.refresh(snapshot, automatic);
       const errors = snapshot.errors ?? [];
       message.textContent = errors.map(({ service, message }) => `${service} · ${message}`).join('；');
     } catch (error) {
       if (connectionRevision !== state.connectionRevision) return;
       stale = true;
+      transfer.unavailable();
       message.textContent = error.reason === 'MQ_ROUTE_MISSING'
         ? error.message : `MQ 读取失败：${error.message}`;
     } finally {
@@ -280,5 +286,5 @@ const mq = (() => {
     return [...new Set(targets.filter((row) => allowedActions(row).includes(action)))];
   }
 
-  return { isOperating: () => operating, eligibleTargets, match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction };
+  return { schedulePoll, isLoading: () => loading, isOperating: () => operating || transfer.busy(), eligibleTargets, match, rowState, renderInfo, renderActions, filters, statusText, refresh, reset, canAct, confirmAction };
 })();
