@@ -91,20 +91,31 @@ const transfer = (() => {
     if (config.nodes) {
       parts.push(`普通配置每实例 ${config.target}${config.defaulted ? '（默认）' : ''}`);
       if (config.gray) parts.push(`IP 灰度每实例 ${config.gray.target}（${config.gray.ips.join('、')}）`);
-      const applied = config.nodes.filter(node => {
+      let running = 0, applied = 0, paused = 0, disabled = 0;
+      for (const node of config.nodes) {
         const matches = rows.filter(row => row.ip === node.ip && row.port === node.port && row.cluster === node.cluster &&
           (row.version ?? null) === node.version);
         const expected = config.gray?.ips.includes(node.ip) ? config.gray.target : config.target;
+        if (matches.length !== 1) continue;
         const row = matches[0];
-        return matches.length === 1 && enabled(row) && row.status.state === 'RUNNING' &&
-          details(row).configuredConcurrency === expected && details(row).consumerCount === expected;
-      }).length;
-      parts.push(`实际达到目标 ${applied} / ${config.nodes.length} 个注册节点`);
+        if (row.error || row.status?.error) continue;
+        if (row.status?.state === 'DISABLED' || details(row)?.enabled === false) disabled++;
+        else if (row.status?.state === 'PAUSED') paused++;
+        else if (enabled(row) && row.status.state === 'RUNNING') {
+          running++;
+          if (details(row).configuredConcurrency === expected && details(row).consumerCount === expected) applied++;
+        }
+      }
+      const other = config.nodes.length - running - paused - disabled;
+      parts.push(running ? `消费中实际达到目标 ${applied} / ${running}` : '暂无可核对的消费中节点');
+      if (paused) parts.push(`暂停 ${paused}`);
+      if (disabled) parts.push(`未启用 ${disabled}`);
+      if (other) parts.push(`待确认 ${other}`);
       if (follow && config.target !== follow.target) {
         el('result').textContent = '共享配置已再次变化，请按最新目标核对。';
         follow = undefined;
-      } else if (follow && applied === config.nodes.length) {
-        follow.until = 0;
+      } else if (follow && applied === running) {
+        follow = undefined;
       }
     }
     if (config.reason) parts.push(config.reason);
@@ -160,6 +171,10 @@ const transfer = (() => {
       if (current(ctx)) el('config').textContent = '转存配置和队列不可用 · ' + error.message;
     } finally {
       ctx.pending = false;
+      if (current(ctx) && follow) {
+        if (ctx.config?.nodes) mq.schedulePoll();
+        else follow = undefined;
+      }
     }
   }
 
@@ -218,5 +233,5 @@ const transfer = (() => {
     }
   });
   return { rowInfo, refresh, reset, unavailable, updateButton, busy: () => submitting || dialog.open,
-    polling: () => follow && Date.now() < follow.until };
+    polling: () => follow && !scope?.pending && Date.now() < follow.until };
 })();

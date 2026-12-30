@@ -46,7 +46,7 @@ test("System dashboard distinguishes real consumers, shared backlog, configured 
   await wait("#transfer-config", /普通配置每实例 37.*实际达到目标 0/);
   assert.equal(f.writes.length, 1);
   Object.assign(f.nodes[0].status.storyboardTransfer, { configuredConcurrency: 37, consumerCount: 37 });
-  await wait("#transfer-config", "实际达到目标 1 / 4");
+  await wait("#transfer-config", "实际达到目标 1 / 2");
   assert.match(await row(1).innerText(), /实际消费者 37/);
   assert.match(await row(2).innerText(), /实际消费者 17/);
   await row(1).locator('[data-action="mq-PAUSE"]').click();
@@ -123,4 +123,29 @@ test("a non-admin with ordinary MQ write access can see counts but cannot change
   assert.equal(await writer.isVisible("#transfer-edit"), false);
   assert.equal(await writer.locator('[data-action="mq-PAUSE"]:enabled').count(), 3);
   assert.equal(f.writes.length, 0);
+});
+
+test("a paused System node does not keep polling after running consumers reach their target", async t => {
+  const { f, page, row, wait } = await start(t);
+  f.nodes.splice(2);
+  const [running, paused] = f.nodes.map(node => node.status);
+  Object.assign(paused, { state: "PAUSED", activeCount: 0 });
+  paused.storyboardTransfer.consumerCount = 0;
+  await page.click('[data-action="refresh"]');
+  await wait("#transfer-config", "暂停 1");
+  await page.click("#transfer-edit");
+  await page.fill("#transfer-input", "15");
+  await page.click("#transfer-apply");
+  await wait("#transfer-config", /普通配置每实例 15.*实际达到目标 0 \/ 1/);
+
+  Object.assign(running.storyboardTransfer, { configuredConcurrency: 15, consumerCount: 15 });
+  paused.storyboardTransfer.configuredConcurrency = 15;
+  await wait("#transfer-config", "实际达到目标 1 / 1");
+  assert.match(await page.innerText("#transfer-config"), /暂停 1/);
+  await assert.rejects(page.waitForRequest(request =>
+    request.method() === "GET" && ["/mq-api/fixture/instances", "/transfer-api/fixture"].includes(new URL(request.url()).pathname),
+  { timeout: 3600 }), { name: "TimeoutError" });
+  assert.match(await row(2).innerText(), /容器目标 15 · 实际消费者 0/);
+  assert.deepEqual(f.actions, []);
+  assert.deepEqual(f.errors, []);
 });
