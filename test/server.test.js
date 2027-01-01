@@ -348,6 +348,15 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
     assert.equal("digest" in listed.data.tokens[0] || "token" in listed.data.tokens[0], false);
     assert.equal((await request(endpoint + "/" + issued.data.id, { method: "DELETE", cookie: admin })).status, 200);
     assert.equal((await request(read, { env: staging, headers })).status, 401);
+    const permanent = await request(endpoint, { method: "POST", cookie: admin, data: { ...spec, ttlSeconds: null } });
+    assert.equal(permanent.status, 201);
+    assert.equal(permanent.data.expiresAt, null);
+    assert.ok(issued.data.expiresAt > Date.now());
+    const permanentHeaders = { Authorization: "Bearer " + permanent.data.token };
+    origin = await listen(t, createDashboard({ dataFile }));
+    assert.equal((await request(read, { env: staging, headers: permanentHeaders })).status, 200);
+    assert.equal((await request(endpoint + "/" + permanent.data.id, { method: "DELETE", cookie: admin })).status, 200);
+    assert.equal((await request(read, { env: staging, headers: permanentHeaders })).status, 401);
     await request(grantsPath, { method: "PUT", cookie: admin, data: { grants: [] } });
   });
 });

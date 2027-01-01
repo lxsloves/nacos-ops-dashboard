@@ -157,7 +157,7 @@ PLAYWRIGHT_BUNDLED_CHROMIUM=1 NODE_PATH="$deps/node_modules" node --test e2e/*.b
 
 管理员使用已有看板会话，从同源调用 `POST /api/admin/tokens`。请求为
 `{"userId":"账号 ID","environmentId":"环境 ID","namespace":"tools-test","scopes":["nacos:read","mq:read"],"ttlSeconds":3600}`。
-响应中的 `token` 仅返回一次。有效期最长 90 天。使用 `GET /api/admin/tokens`
+响应中的 `token` 仅返回一次。有限期最长 90 天。显式传入 `"ttlSeconds": null` 可签发永久 Token，响应和列表中的 `expiresAt` 为 `null`。永久 Token 仍受当前账号授权约束，可手动撤销。使用 `GET /api/admin/tokens`
 查看元数据，使用 `DELETE /api/admin/tokens/<id>` 撤销。通过受信 HTTPS 入口传输并在发布工具中使用凭据存储。
 
 调用时发送 `Authorization: Bearer <token>` 和 `X-Dashboard-Environment: <环境 ID>`。

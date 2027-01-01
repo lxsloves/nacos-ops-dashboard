@@ -656,7 +656,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       scope = write ? "nacos:write" : "nacos:read";
     }
     function authorize() {
-      if (!record || record.expiresAt <= Date.now() || !(database.apiTokens || []).includes(record)) {
+      if (!record || (record.expiresAt !== null && !(record.expiresAt > Date.now())) || !(database.apiTokens || []).includes(record)) {
         fail(401, "API Token 无效、已撤销或已过期");
       }
       const user = database.users.find(item => item.id === record.userId);
@@ -686,14 +686,15 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         const permission = user && env && effectivePermission(user, env);
         if (!permission || typeof data.namespace !== "string" || !/^[\w.-]{1,128}$/.test(data.namespace) ||
             !Array.isArray(data.scopes) || !data.scopes.length || !data.scopes.every(scope => tokenScopes.has(scope)) ||
-            !Number.isInteger(data.ttlSeconds) || data.ttlSeconds < 1 || data.ttlSeconds > 90 * day / 1000 ||
+            (data.ttlSeconds !== null && (!Number.isInteger(data.ttlSeconds) ||
+              data.ttlSeconds < 1 || data.ttlSeconds > 90 * day / 1000)) ||
             (data.scopes.some(scope => scope.endsWith(":write")) &&
               (permission !== "write" || (data.namespace === "tools-pre" && user.role !== "admin")))) {
           fail(400, "请核对账号、环境、Namespace、权限和有效期");
         }
         const token = "nd_" + randomBytes(32).toString("hex");
         const record = { id: randomUUID(), userId: user.id, environmentId: env.id, namespace: data.namespace,
-          scopes: [...new Set(data.scopes)], expiresAt: Date.now() + data.ttlSeconds * 1000, digest: tokenDigest(token) };
+          scopes: [...new Set(data.scopes)], expiresAt: data.ttlSeconds === null ? null : Date.now() + data.ttlSeconds * 1000, digest: tokenDigest(token) };
         save({ ...database, apiTokens: [...(database.apiTokens || []), record] });
         console.info(JSON.stringify({ event: "api-token-issued", actor: actor.id, tokenId: record.id, userId: record.userId }));
         return json(response, 201, { token, ...tokenView(record) });
