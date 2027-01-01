@@ -37,7 +37,7 @@ test("shared queues are queried once, errors stay unknown, CAS preserves other Y
   const result = await f.transfer({ revision: config.revision, concurrency: 12345 });
   assert.equal(result.status, 200);
   assert.equal(result.data.config.target, 12345);
-  assert.equal(f.config.content, before.replace("20", "12345"));
+  assert.equal(f.config.content, before.replace("concurrency: 20", "concurrency: 12345"));
   const { configTags, ...preserved } = f.config;
   assert.deepEqual(f.writes, [preserved]);
   assert.deepEqual(f.errors, []);

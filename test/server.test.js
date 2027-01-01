@@ -329,6 +329,27 @@ test("dashboard scopes Nacos and MQ requests by account, environment, and produc
   for (const secret of [adminLogin.password, viewerLogin.password, "mock-nacos-password", "mock-nacos-user", "fixture-nacos-token"]) {
     assert.equal(database.includes(secret), false);
   }
+  await t.test("API tokens bind account, namespace, environment and operation", async () => {
+    const endpoint = "/api/admin/tokens";
+    const spec = { userId: viewerId, environmentId: staging, namespace: "test", scopes: ["nacos:read"], ttlSeconds: 300 };
+    assert.equal((await request(endpoint, { method: "POST", cookie: viewer, data: spec })).status, 401);
+    await request(grantsPath, { method: "PUT", cookie: admin, data: { grants: [{ environmentId: staging, permission: "write" }] } });
+    const issued = await request(endpoint, { method: "POST", cookie: admin, data: spec });
+    assert.equal(issued.status, 201);
+    const headers = { Authorization: "Bearer " + issued.data.token };
+    assert.equal((await request(read, { env: staging, headers })).status, 200);
+    assert.equal((await request(read + "&namespaceId=other", { env: staging, headers })).status, 400);
+    assert.equal((await request(read, { env: production, headers })).status, 403);
+    assert.equal((await request(write, { method: "PUT", env: staging, headers })).status, 403);
+    assert.equal((await request(endpoint, { cookie: admin, env: staging, headers })).status, 403);
+    assert.equal((await readFile(dataFile, "utf8")).includes(issued.data.token), false);
+    const listed = await request(endpoint, { cookie: admin });
+    assert.equal(listed.data.tokens.length, 1);
+    assert.equal("digest" in listed.data.tokens[0] || "token" in listed.data.tokens[0], false);
+    assert.equal((await request(endpoint + "/" + issued.data.id, { method: "DELETE", cookie: admin })).status, 200);
+    assert.equal((await request(read, { env: staging, headers })).status, 401);
+    await request(grantsPath, { method: "PUT", cookie: admin, data: { grants: [] } });
+  });
 });
 
 test("active sessions renew beyond 400 days and logout survives restart", async t => {

@@ -514,7 +514,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
     }
   }
 
-  async function proxy(request, response, user, url) {
+  async function proxy(request, response, user, url, authorize = () => {}) {
     const isMq = url.pathname.startsWith("/mq-api/");
     const environment = authorizedEnvironment(request, user);
     const permission = effectivePermission(user, environment);
@@ -592,6 +592,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       });
     }
 
+    authorize();
     let upstream = isMq ? await fetchMq(target, { method, headers, body: payload }) : await sendToUpstream(target);
     let text = await upstream.text();
     if (isMq && !upstream.ok && !upstream.headers.get("content-type")?.includes("application/json")) {
@@ -625,9 +626,87 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
     response.end(text);
   }
 
-  async function admin(request, response, url) {
+  const tokenScopes = new Set(["nacos:read", "nacos:write", "mq:read", "mq:write", "agent:read", "agent:write"]);
+  const tokenDigest = value => createHash("sha256").update(value).digest("hex");
+  const tokenView = ({ digest, ...record }) => record;
+
+  function apiAuthorization(request, url) {
+    const authorization = request.headers.authorization;
+    if (!authorization?.startsWith("Bearer nd_")) return;
+    const match = /^Bearer (nd_[a-f0-9]{64})$/.exec(authorization);
+    if (!match) fail(401, "API Token 无效");
+    const digest = tokenDigest(match[1]);
+    const record = (database.apiTokens || []).find(item => item.digest === digest);
     const method = request.method;
     const path = url.pathname;
+    const write = method !== "GET";
+    const operation = /^\/(mq-api|agent-api)\/([\w.-]+)\/instances(\/action)?$/.exec(path);
+    const nacos = path.slice("/nacos".length);
+    let scope, namespace;
+    if (operation && method === (operation[3] ? "POST" : "GET") && !url.search) {
+      scope = operation[1].split("-")[0] + (write || (operation[1] === "agent-api" &&
+        request.headers["x-dashboard-require-write"] === "1") ? ":write" : ":read");
+      namespace = operation[2];
+    } else if (path.startsWith("/nacos/") && (write ? method === "PUT" && writePaths.has(nacos) :
+      ["/v3/admin/ns/instance/list", "/v3/admin/ns/service/list", "/v1/ns/catalog/services",
+        "/v1/ns/catalog/instances"].includes(nacos))) {
+      const namespaces = url.searchParams.getAll("namespaceId");
+      if (namespaces.length !== 1) fail(400, "API 请求须指定唯一 Namespace");
+      namespace = namespaces[0] || "public";
+      scope = write ? "nacos:write" : "nacos:read";
+    }
+    function authorize() {
+      if (!record || record.expiresAt <= Date.now() || !(database.apiTokens || []).includes(record)) {
+        fail(401, "API Token 无效、已撤销或已过期");
+      }
+      const user = database.users.find(item => item.id === record.userId);
+      const env = database.environments.find(item => item.id === record.environmentId);
+      const permission = user && env && effectivePermission(user, env);
+      if (!scope || !record.scopes.includes(scope) || record.namespace !== namespace ||
+          request.headers["x-dashboard-environment"] !== record.environmentId || !permission ||
+          (scope.endsWith(":write") && (permission !== "write" || (namespace === "tools-pre" && user.role !== "admin")))) {
+        fail(403, "API Token 权限或目标范围不匹配");
+      }
+      return user;
+    }
+    const user = authorize();
+    return { user, authorize, id: record.id, scope, namespace };
+  }
+
+  async function admin(request, response, url, actor) {
+    const method = request.method;
+    const path = url.pathname;
+    if (path === "/api/admin/tokens") {
+      const records = database.apiTokens || [];
+      if (method === "GET") return json(response, 200, { tokens: records.map(tokenView) });
+      if (method === "POST") {
+        const data = await body(request);
+        const user = database.users.find(item => item.id === data.userId);
+        const env = database.environments.find(item => item.id === data.environmentId);
+        const permission = user && env && effectivePermission(user, env);
+        if (!permission || typeof data.namespace !== "string" || !/^[\w.-]{1,128}$/.test(data.namespace) ||
+            !Array.isArray(data.scopes) || !data.scopes.length || !data.scopes.every(scope => tokenScopes.has(scope)) ||
+            !Number.isInteger(data.ttlSeconds) || data.ttlSeconds < 1 || data.ttlSeconds > 90 * day / 1000 ||
+            (data.scopes.some(scope => scope.endsWith(":write")) &&
+              (permission !== "write" || (data.namespace === "tools-pre" && user.role !== "admin")))) {
+          fail(400, "请核对账号、环境、Namespace、权限和有效期");
+        }
+        const token = "nd_" + randomBytes(32).toString("hex");
+        const record = { id: randomUUID(), userId: user.id, environmentId: env.id, namespace: data.namespace,
+          scopes: [...new Set(data.scopes)], expiresAt: Date.now() + data.ttlSeconds * 1000, digest: tokenDigest(token) };
+        save({ ...database, apiTokens: [...(database.apiTokens || []), record] });
+        console.info(JSON.stringify({ event: "api-token-issued", actor: actor.id, tokenId: record.id, userId: record.userId }));
+        return json(response, 201, { token, ...tokenView(record) });
+      }
+    }
+    const revoke = /^\/api\/admin\/tokens\/([a-f0-9-]+)$/.exec(path);
+    if (revoke && method === "DELETE") {
+      const records = database.apiTokens || [];
+      if (!records.some(item => item.id === revoke[1])) fail(404, "API Token 不存在");
+      save({ ...database, apiTokens: records.filter(item => item.id !== revoke[1]) });
+      console.info(JSON.stringify({ event: "api-token-revoked", actor: actor.id, tokenId: revoke[1] }));
+      return json(response, 200, { ok: true });
+    }
     if (path === "/api/admin/users") {
       if (method === "GET") return json(response, 200, { users: database.users.map(userView) });
       if (method === "POST") {
@@ -710,12 +789,14 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
               ? { ...grant, permission: "read" } : grant)
           }))
           : database.users;
-        save({ users, environments: database.environments.map((item) => item === previous ? environment : item) });
+        save({ ...database, users, environments: database.environments.map((item) => item === previous ? environment : item) });
         credentials.set(environment.id, connection);
         return json(response, 200, { id: environment.id });
       }
       if (method === "DELETE") {
         save({
+          ...database,
+          apiTokens: (database.apiTokens || []).filter(item => item.environmentId !== env[1]),
           environments: database.environments.filter((item) => item.id !== env[1]),
           users: database.users.map((user) => ({
             ...user, grants: user.grants.filter((grant) => grant.environmentId !== env[1])
@@ -754,9 +835,14 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       const token = sessionToken(request);
       const key = sessionKey(token);
       const session = sessions.get(key);
-      const user = session?.expires > Date.now() && database.users.find((item) => item.id === session.userId);
+      const api = apiAuthorization(request, url);
+      if (api) response.once("finish", () => console.info(JSON.stringify({
+        event: "api-token", tokenId: api.id, userId: api.user.id, scope: api.scope,
+        namespace: api.namespace, environmentId: request.headers["x-dashboard-environment"], status: response.statusCode
+      })));
+      const user = api?.user || (session?.expires > Date.now() && database.users.find((item) => item.id === session.userId));
       // Keep the same object so concurrent Agent checks still recognize this session.
-      if (user && path !== "/api/logout" && session.expires <= Date.now() + sessionLifetime - day) {
+      if (!api && user && path !== "/api/logout" && session.expires <= Date.now() + sessionLifetime - day) {
         const renewed = { ...session, expires: Date.now() + sessionLifetime };
         saveSessions(new Map(sessions).set(key, renewed));
         session.expires = renewed.expires;
@@ -827,7 +913,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
       }
       if (path.startsWith("/api/admin/")) {
         if (user.role !== "admin") fail(403, "需要管理员权限");
-        return await admin(request, response, url);
+        return await admin(request, response, url, user);
       }
       const transferPath = /^\/transfer-api\/([\w.-]+)$/.exec(path);
       if (transferPath) {
@@ -847,7 +933,8 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         const environment = authorizedEnvironment(request, user);
         function authorize() {
           if (response.destroyed) fail(499, "看板请求已断开");
-          if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
+          if (api) api.authorize();
+          else if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
           const current = database.users.find(item => item.id === user.id);
           if (!current || !database.environments.includes(environment) || !effectivePermission(current, environment) ||
               (write && current.role !== "admin")) fail(403, "仅授权管理员可调整转存并发");
@@ -866,10 +953,10 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         if (url.search || (!write && (request.headers["transfer-encoding"] || Number(request.headers["content-length"])))) {
           fail(400, "Agent 接口不接受查询参数或 GET 请求体");
         }
-        if (expectedAccount !== user.id) fail(401, "请刷新看板并确认当前账号");
+        if (!api && expectedAccount !== user.id) fail(401, "请刷新看板并确认当前账号");
         const site = request.headers["sec-fetch-site"];
         const scheme = secureCookies || request.socket.encrypted ? "https" : "http";
-        if ((site && site !== "same-origin") || ((origin || write) && origin !== `${scheme}://${request.headers.host}`)) {
+        if (!api && ((site && site !== "same-origin") || ((origin || write) && origin !== `${scheme}://${request.headers.host}`))) {
           fail(403, "Agent 仅接受看板同源请求");
         }
         if (write && !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || "")) {
@@ -878,7 +965,8 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         const environment = authorizedEnvironment(request, user);
         function authorize() {
           if (response.destroyed) fail(499, "看板请求已断开");
-          if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
+          if (api) api.authorize();
+          else if (sessions.get(key) !== session || session.expires <= Date.now()) fail(401, "会话已失效");
           const current = database.users.find((item) => item.id === user.id);
           if (!current || !database.environments.includes(environment) ||
               !(requireWrite ? canWriteAgent(current, environment, rollout[1]) : effectivePermission(current, environment))) {
@@ -890,7 +978,7 @@ function createDashboard({ dataFile, secureCookies = false, setupTokenFile, forw
         return json(response, 200, await agent.run(environment, rollout[1], user.id, authorize, command));
       }
       if (path.startsWith("/nacos/") || path.startsWith("/mq-api/")) {
-        return await proxy(request, response, user, url);
+        return await proxy(request, response, user, url, api?.authorize);
       }
       fail(404, "页面或接口不存在");
     } catch (error) {

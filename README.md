@@ -152,3 +152,27 @@ npm install --prefix "$deps" playwright
 "$deps/node_modules/.bin/playwright" install chromium
 PLAYWRIGHT_BUNDLED_CHROMIUM=1 NODE_PATH="$deps/node_modules" node --test e2e/*.browser.js
 ```
+
+## 发布工具 API Token
+
+管理员使用已有看板会话，从同源调用 `POST /api/admin/tokens`。请求为
+`{"userId":"账号 ID","environmentId":"环境 ID","namespace":"tools-test","scopes":["nacos:read","mq:read"],"ttlSeconds":3600}`。
+响应中的 `token` 仅返回一次。有效期最长 90 天。使用 `GET /api/admin/tokens`
+查看元数据，使用 `DELETE /api/admin/tokens/<id>` 撤销。通过受信 HTTPS 入口传输并在发布工具中使用凭据存储。
+
+调用时发送 `Authorization: Bearer <token>` 和 `X-Dashboard-Environment: <环境 ID>`。
+Nacos 请求必须传唯一的 `namespaceId`，空值对应 `public`。
+
+| 权限 | 现有接口 |
+| --- | --- |
+| `nacos:read` | GET `/nacos/v3/admin/ns/instance/list`、`/nacos/v3/admin/ns/service/list` 或 v2 `/nacos/v1/ns/catalog/{services,instances}` |
+| `nacos:write` | PUT `/nacos/v3/admin/ns/instance/partial` 或 `/nacos/v1/ns/instance`，每个实例单独传完整定位参数和 `enabled`，批量时逐项确认结果 |
+| `mq:read` | GET `/mq-api/<namespace>/instances` |
+| `mq:write` | POST `/mq-api/<namespace>/instances/action`，请求包含 namespace、group、service、instanceId、version 和 PAUSE 或 RESUME |
+| `agent:read` | GET `/agent-api/<namespace>/instances` |
+| `agent:write` | POST `/agent-api/<namespace>/instances/action`；排空期间的 GET 可发送 `X-Dashboard-Require-Write: 1` |
+
+Agent 发布流程先确认实例身份并通过 Nacos 摘流，轮询到进程排空后提交
+SEAL，随后回读确认。RESUME 独立恢复接单，需另行上线。Agent 操作体包含 namespace、group、service（yueyi-agent）、instanceId、version、processId 和 action（SEAL 或 RESUME）。权限按当前账户授权重新核对，普通账号无法借 Token 写入生产或
+`tools-pre`，Token 无法管理账户、环境或签发其他 Token。审计仅记录令牌 ID、
+账户 ID、权限范围和响应状态等元数据。
